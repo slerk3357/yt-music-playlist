@@ -865,3 +865,42 @@ def test_hand_add_always(tmp_path):
     yt.v["d6"] = V("d6", "別の曲 / デイブ", D, "03-02")
     text = run(yt=yt, now=day(3, 10), **kw(tmp_path))
     assert "d6" not in titles(yt)["未仕分け"] and "手で追加してほしい曲" in text
+
+
+def test_favorites_backlog_is_suggested_once(tmp_path):
+    """お気に入り（favorites）の○○チャンネルは、取り込んだときにあった過去の曲を、どこにも入っていなくても提案する。
+    新着はこれまでどおり（「未仕分け」で判断し、提案には出さない）。"""
+    import json
+    yt = setup(tmp_path)
+    yt.v["b2"] = V("b2", "【cover】雨の曲 / ボブ", B, "01-05", cat="24")
+    run(yt=yt, now=day(1, 10), **kw(tmp_path))
+    yt.v["b3"] = V("b3", "【cover】風の曲 / ボブ", B, "01-11", cat="24")
+    run(yt=yt, now=day(1, 11), **kw(tmp_path))
+    run(yt=yt, now=day(1, 12), **kw(tmp_path))
+    data = json.loads((tmp_path / "data/mix/suggestions.json").read_text(encoding="utf-8"))
+    g = {x["name"]: x for x in data["groups"]}["ボブチャンネル"]
+    items = {it["id"]: it for it in g["items"]}
+    assert "b2" in items and items["b2"]["in"] == [] and "過去の曲" in items["b2"]["reason"]
+    assert "b3" not in items                       # 新着は「未仕分け」へ
+    assert "b3" in yt.pl["PLunsorted"]["items"]
+    assert "b2" not in yt.pl["PLbob"]["items"]     # 自動では入れない
+    rep = (tmp_path / "reports/latest.md").read_text(encoding="utf-8")
+    assert "お気に入りのチャンネルの過去の曲" in rep and "ボブチャンネル:" in rep
+
+
+def test_premiere_is_rechecked_and_treated_as_new(tmp_path):
+    """プレミア公開の待機中の動画は、毎日取り直し、終わったら新着として扱う。"""
+    yt = setup(tmp_path)
+    run(yt=yt, now=day(1, 10), **kw(tmp_path))
+    yt.v["a9"] = dict(V("a9", "『新曲』アリス MV", A, "01-11"), live="upcoming", duration=0,
+                      scheduled_start="2026-01-12T12:00:00Z")
+    run(yt=yt, now=day(1, 11), **kw(tmp_path))
+    assert "a9" not in yt.pl["PLalice"]["items"]
+    rep = (tmp_path / "reports/latest.md").read_text(encoding="utf-8")
+    assert "待機中" in rep and "2026-01-12 12:00" in rep
+    yt.v["a9"].update(live="none", duration=200)
+    yt.v["a9"].pop("scheduled_start")
+    run(yt=yt, now=day(1, 13), **kw(tmp_path))
+    assert "a9" in yt.pl["PLalice"]["items"]
+    rep = (tmp_path / "reports/latest.md").read_text(encoding="utf-8")
+    assert "終わった動画" in rep

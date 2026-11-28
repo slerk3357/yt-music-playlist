@@ -89,6 +89,28 @@ def write_review(path: Path, items: list[dict], now: datetime) -> None:
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
+def refresh_upcoming(yt: YouTube, catalog: Catalog, rep: Report) -> list[str]:
+    """待機中（upcoming）・配信中（live）として記録した動画の情報を取り直す。
+    終わったもの（liveBroadcastContent が none になったもの）を返す。取れなかった動画は記録をそのまま残す。"""
+    waiting = sorted(vid for vid, rec in catalog.index.items() if rec.get("live") in ("upcoming", "live"))
+    done = []
+    if not waiting:
+        return done
+    for v in yt.videos(waiting):
+        was = (catalog.index.get(v["id"]) or {}).get("live")
+        catalog.update(v)
+        if v.get("live") in ("upcoming", "live"):
+            when = (v.get("scheduled_start") or "")[:16].replace("T", " ")
+            rep.add("プレミア公開・ライブの待機中（終わったら曲として扱います）",
+                    f"{v.get('title')} / {v.get('channel_title')} (https://youtu.be/{v['id']})"
+                    + (f" — 予定 {when} UTC" if when else ""))
+        elif was in ("upcoming", "live"):
+            done.append(v["id"])
+            rep.add("プレミア公開・ライブが終わった動画（新着として扱います）",
+                    f"{v.get('title')} / {v.get('channel_title')} (https://youtu.be/{v['id']})")
+    return done
+
+
 def handles_of(state: dict) -> dict[str, list[str]]:
     """チャンネルID -> 今と過去の @ハンドル（概要欄では古いハンドルのまま書かれていることがあるため、両方で照合する）。"""
     out = {}
@@ -348,6 +370,7 @@ def run(config_path="config.yaml", data_dir="data", report_path="reports/latest.
     roles = rules.channel_roles(cfg)
     quota_hit = False
     new_ids: list[str] = []
+    premiered: list[str] = []   # プレミア公開・ライブが終わって、曲として扱えるようになった動画
     alive: dict[str, str] = {}   # 再生リストID -> 実際のタイトル
     playlists: list[dict] = []
     unsorted_add: set[str] = set()
@@ -472,6 +495,10 @@ def run(config_path="config.yaml", data_dir="data", report_path="reports/latest.
         if deferred:
             rep.add("次回以降に取り込むチャンネル（予約枠のため）", "、".join(dict.fromkeys(deferred)))
 
+        # 2a. プレミア公開・ライブの待機中だった動画を取り直す（50件で1ユニット）。
+        #     待機中は曲として扱わないので、公開が終わったら新着として扱い直す
+        premiered += refresh_upcoming(yt, catalog, rep)
+
         # 2b. @ハンドルの取得（毎日。過去のハンドルも残す）
         refresh_handles(yt, cfg, state, today, rep, roles)
 
@@ -487,9 +514,10 @@ def run(config_path="config.yaml", data_dir="data", report_path="reports/latest.
             found_ids = [i for i in yt.search_video_ids(e.get("search_query") or e["name"], after) if i not in catalog]
             toks = rules.ref_tokens(rules.ids(e.get("channels")), handles_of(state))
             keys = rules.alias_keys(e.get("aliases"))
+            ign = rules.alias_keys(e.get("ignore_words"))
             for v in yt.videos(found_ids):
                 text = rules.nfkc(f"{v['title']}\n{v['description']}")
-                if any(t in text for t in toks) or any(k in rules.nz(text) for k in keys):
+                if any(t in text for t in toks) or any(k in rules.mask(rules.nz(text), ign) for k in keys):
                     catalog.add(EXTERNAL, v)
                     new_ids.append(v["id"])
             searches[e["name"]] = now.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -513,6 +541,8 @@ def run(config_path="config.yaml", data_dir="data", report_path="reports/latest.
               if v >= (now - timedelta(days=30)).date().isoformat()}
     for vid in new_ids:
         recent.setdefault(vid, today)
+    for vid in premiered:
+        recent[vid] = today
     state["recent_new"] = recent
 
     idx = rules.Index(cfg, catalog.all())
@@ -743,8 +773,22 @@ def run(config_path="config.yaml", data_dir="data", report_path="reports/latest.
         if pid and k not in ("unsorted", "rejected"):
             for e in ledger.present(pid):
                 present_in.setdefault(e["video_id"], []).append(alive.get(pid) or pid)
+    #   お気に入り（favorites）の○○チャンネルは、取り込んだときにあった過去の曲も、どこにも入っていなくても出す
+    #   （一度すべて確認するため。新着はこれまでどおり「未仕分け」で判断する）
     suggestions = {}
     fresh = set(new_ids)
+    unsorted_pid = pids.get("unsorted")
+    backlog_keys = {f"own:favorites:{i}": rules.ids(e.get("channels")) for i, e in enumerate(cfg.list("favorites"))}
+
+    def backlog(key: str, vid: str) -> bool:
+        """取り込んだ日までに公開されていて、「未仕分け」に入れたことのない、お気に入りのチャンネルの曲。"""
+        if key not in backlog_keys or (unsorted_pid and ledger.status(unsorted_pid, vid) is not None):
+            return False
+        v = catalog.get(vid) or {}
+        inits = [i for i in ((catalog.channels.get(c) or {}).get("initialized") for c in
+                             [v.get("channel_id")] + backlog_keys[key]) if i]
+        return bool(inits) and (v.get("published_at") or "9999")[:10] <= inits[0]
+
     for tg in targets:
         pid = pids.get(tg.pl.key)
         for vid in sorted(tg.cand - fresh, key=pub, reverse=True):
@@ -753,15 +797,22 @@ def run(config_path="config.yaml", data_dir="data", report_path="reports/latest.
             if decisions.blocks_suggestion(pid, vid):
                 continue
             where = [n for n in present_in.get(vid, []) if n != tg.pl.name]
-            if not where and not tg.pl.key.startswith("song:"):
+            old = backlog(tg.pl.key, vid)
+            if not where and not tg.pl.key.startswith("song:") and not old:
                 continue
             v = catalog.get(vid) or {}
             g = suggestions.setdefault(tg.pl.key, {"name": tg.pl.name, "id": pid, "items": []})
+            reason = "お気に入りのチャンネルの過去の曲（一度だけ確認）" if old else tg.why.get(vid, "確認候補")
             g["items"].append({"id": vid, "title": v.get("title"), "channel": v.get("channel_title"),
-                               "published_at": v.get("published_at"), "reason": tg.why.get(vid, "確認候補"),
-                               "in": where})
+                               "published_at": v.get("published_at"), "reason": reason, "in": where})
     for g in suggestions.values():
+        old = [it for it in g["items"] if it["reason"].startswith("お気に入りのチャンネルの過去の曲")]
+        if old:
+            rep.add("お気に入りのチャンネルの過去の曲（ミックスAPIの「追加の提案」の画面で、一度ずつ確認してください）",
+                    f"{g['name']}: {len(old)} 曲")
         for it in g["items"]:
+            if it in old:
+                continue
             note = f"理由: {it['reason']}" + (f" / 今入っている: {'、'.join(it['in'])}" if it["in"] else "")
             rep.add("ほかの再生リストへの追加の提案（ミックスAPIの「追加の提案」の画面で追加・却下を選べます）",
                     f"{g['name']} ← {it['title']} / {it['channel']} (https://youtu.be/{it['id']}) — {note}")

@@ -184,9 +184,10 @@ class YouTube:
         for i in range(0, len(ids), 50):
             chunk = ids[i:i + 50]
             r = self._exec(self.s.videos().list(
-                part="snippet,contentDetails,status", id=",".join(chunk)), "list")
+                part="snippet,contentDetails,status,liveStreamingDetails", id=",".join(chunk)), "list")
             for it in r.get("items", []):
                 sn = it["snippet"]
+                live = sn.get("liveBroadcastContent", "none")
                 out.append({
                     "id": it["id"],
                     "title": sn.get("title", ""),
@@ -196,8 +197,10 @@ class YouTube:
                     "description": (sn.get("description") or "")[:800],
                     "category": sn.get("categoryId"),
                     "duration": parse_duration(it.get("contentDetails", {}).get("duration")),
-                    "live": sn.get("liveBroadcastContent", "none"),
+                    "live": live,
                     "privacy": it.get("status", {}).get("privacyStatus"),
+                    **({"scheduled_start": it.get("liveStreamingDetails", {}).get("scheduledStartTime")}
+                       if live == "upcoming" and it.get("liveStreamingDetails", {}).get("scheduledStartTime") else {}),
                 })
         return out
 

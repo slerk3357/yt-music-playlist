@@ -45,6 +45,18 @@ def alias_keys(aliases) -> list[str]:
     return [k for k in (nz(a) for a in aliases or []) if len(k) >= 2]
 
 
+MASK = "\x00"
+
+
+def mask(text: str, ignore_keys) -> str:
+    """誤判定語（ignore_words。nz() 済み）の部分を伏せる。長い語から順に伏せるので、
+    「ダーリンダンス」を伏せたあとに残った「ダーリン」だけが一致の対象になる。"""
+    for k in sorted(set(ignore_keys or ()), key=len, reverse=True):
+        if k:
+            text = text.replace(k, MASK)
+    return text
+
+
 # ==========================================================================
 # 曲の判定と、同一曲・同一バージョンの判定
 # ==========================================================================
@@ -378,6 +390,10 @@ def validate(cfg: Config) -> list[str]:
             elif not UC_RE.match(r["id"]):
                 errors.append(f"{where}[{i}]: チャンネルIDの形式が違います（UC で始まる24文字）: {r['id']}")
 
+    def str_list(v, where):
+        if v is not None and (not isinstance(v, list) or not all(isinstance(x, str) for x in v)):
+            errors.append(f"{where}: 文字列のリストで書いてください")
+
     def check_pl(ref, where, need_id=False):
         if ref is None:
             return
@@ -431,6 +447,7 @@ def validate(cfg: Config) -> list[str]:
             else:
                 check_pl(other.get("playlist"), f"{w}.other.playlist", need_id=True)
                 check_channels(other.get("exclude_channels"), f"{w}.other.exclude_channels")
+        str_list(e.get("ignore_words"), f"{w}.ignore_words")
         if "membership" in e and not isinstance(e.get("membership"), bool):
             errors.append(f"{w}.membership: true か false で書いてください")
         for j, sp in enumerate(e.get("specials") or []):
@@ -448,9 +465,8 @@ def validate(cfg: Config) -> list[str]:
             errors.append(f"{w}: name がありません")
         check_pl(s.get("playlist"), f"{w}.playlist")
         check_channels(s.get("official_channels"), f"{w}.official_channels")
-        oa = s.get("original_artists")
-        if oa is not None and (not isinstance(oa, list) or not all(isinstance(x, str) for x in oa)):
-            errors.append(f"{w}.original_artists: 文字列のリストで書いてください")
+        str_list(s.get("original_artists"), f"{w}.original_artists")
+        str_list(s.get("ignore_words"), f"{w}.ignore_words")
     return errors
 
 
@@ -539,11 +555,13 @@ class Index:
                     self._grams[g].add(vid)
         return self._grams
 
-    def alias_hits(self, aliases, among=None, field="xz") -> set[str]:
-        """名前の部分一致。field="tz"（タイトル）は2文字索引で候補を絞ってから確認する。"""
+    def alias_hits(self, aliases, among=None, field="xz", ignore=()) -> set[str]:
+        """名前の部分一致。field="tz"（タイトル）は2文字索引で候補を絞ってから確認する。
+        ignore（誤判定語）の部分は伏せてから照合する。"""
         keys = alias_keys(aliases)
         if not keys:
             return set()
+        ign = [k for k in alias_keys(ignore) if k not in keys]
         if field == "tz":
             grams = self._title_grams()
             out = set()
@@ -552,21 +570,23 @@ class Index:
                 cand = set(posts[0]).intersection(*posts[1:]) if posts else set()
                 if among is not None:
                     cand &= among
-                out |= {vid for vid in cand if k in self.r[vid].tz}
+                out |= {vid for vid in cand if k in mask(self.r[vid].tz, ign)}
             return out
         pool = self.r.keys() if among is None else among
-        return {vid for vid in pool if any(k in self.r[vid].xz for k in keys)}
+        return {vid for vid in pool if any(k in mask(self.r[vid].xz, ign) for k in keys)}
 
-    def name_hits(self, names, among=None) -> set[str]:
+    def name_hits(self, names, among=None, ignore=()) -> set[str]:
         """名前がタイトルか概要欄にある動画。英数字を含む名前は単語の途中には一致させない
         （「Ado」が「Adobe」に当たらないように。名前の途中の空白・記号の有無は問わない）。"""
         keys = [(n, nz(n)) for n in names or [] if len(nz(n)) >= 2]
+        ign = [k for k in alias_keys(ignore) if k not in {k for _, k in keys}]
         pool = self.r.keys() if among is None else among
         out = set()
         for vid in pool:
             r = self.r[vid]
+            xz = mask(r.xz, ign)
             for n, k in keys:
-                if k in r.xz and (not re.search(r"[a-z0-9]", nfkc(n)) or titles.word_match(n, r.x)):
+                if k in xz and (not re.search(r"[a-z0-9]", nfkc(n)) or titles.word_match(n, r.x)):
                     out.add(vid)
                     break
         return out
@@ -678,7 +698,8 @@ def build_targets(cfg: Config, idx: Index, roles: dict[str, dict],
         verified, weak = ref_split(own_ids)
         verified -= own
         weak -= own | verified
-        by_name = (idx.alias_hits(e.get("aliases")) - own - verified) if e.get("aliases") else set()
+        e_ign = e.get("ignore_words") or []
+        by_name = (idx.alias_hits(e.get("aliases"), ignore=e_ign) - own - verified) if e.get("aliases") else set()
         by_name |= weak
 
         # TOPIC音源で、別のチャンネルが出した同じ曲の公式の動画（この人がクレジットされたもの）があるものは入れない。
@@ -688,7 +709,8 @@ def build_targets(cfg: Config, idx: Index, roles: dict[str, dict],
         credited = {v for v in verified if not COVER_RE.search(idx.r[v].t)}
         for v in (by_name - weak) & monitored:
             r = idx.r[v]
-            if not COVER_RE.search(r.t) and any(k and k in nz(m) for m in FEAT_RE.findall(r.t) for k in names):
+            if not COVER_RE.search(r.t) and any(k and k in mask(nz(m), alias_keys(e_ign))
+                                                for m in FEAT_RE.findall(r.t) for k in names):
                 credited.add(v)
         official_keys = {idx.r[v].key for v in credited if not idx.r[v].art and not idx.r[v].off and idx.r[v].key[0]}
         art_dups = {v for v in own if idx.r[v].art and idx.r[v].key in official_keys}
@@ -705,7 +727,7 @@ def build_targets(cfg: Config, idx: Index, roles: dict[str, dict],
                 """(チャンネルで確認できた動画, 名前だけで一致した動画) に分ける。"""
                 trusted, weak = ref_split(refs_ids)
                 ver = (pool & set(base_verified)) | (pool & trusted)
-                return ver, (idx.alias_hits(aliases, among=pool) | (pool & weak)) - ver
+                return ver, (idx.alias_hits(aliases, among=pool, ignore=e_ign) | (pool & weak)) - ver
 
             if not sp.get("require_related", True):
                 # 関係の確認なし：published_by（なければ全動画）を対象に、書いた条件だけで判定
@@ -764,17 +786,23 @@ def build_targets(cfg: Config, idx: Index, roles: dict[str, dict],
     #   完全一致でも手がかりがない、または部分一致 → 確認（新曲は「未仕分け」へ）
     #   手がかり：公式チャンネルの動画、公式チャンネルの @ハンドル/ID・公式の動画へのリンク・original_artists の名前が
     #   タイトルか概要欄にある。official_channels も original_artists もない曲は、完全一致だけで自動
+    song_keys = [alias_keys(list(x.get("aliases") or []) or [x["name"]]) for x in cfg.songs()]
     for i, s in enumerate(cfg.songs()):
         official = set(chan_ids(cfg, s.get("official_channels")))
         pool = idx.channels(tier_channels | official)
         names = list(s.get("aliases") or []) or [s["name"]]
         keys = alias_keys(names)
+        # 誤判定語：書いたもの（ignore_words）＋この曲名を含む、ほかのお気に入りの曲の名前
+        # （「ダーリン」に対する「ダーリンダンス」など。その部分を伏せてから照合する）
+        ign = alias_keys(s.get("ignore_words")) + [
+            k2 for j, ks in enumerate(song_keys) if j != i for k2 in ks
+            if k2 not in keys and any(k in k2 for k in keys)]
         exact, partial = set(), set()
-        for vid in idx.alias_hits(names, among=pool, field="tz"):
+        for vid in idx.alias_hits(names, among=pool, field="tz", ignore=ign):
             r = idx.r[vid]
             if any(k in r.segs for k in keys):
                 exact.add(vid)
-            elif any(titles.word_match(n, d) for n in names for d in r.segd if nz(n) in nz(d)):
+            elif any(titles.word_match(n, d) for n in names for d in r.segd if nz(n) in mask(nz(d), ign)):
                 partial.add(vid)
         if s.get("exclude_keywords"):
             exact -= idx.title_has(s["exclude_keywords"], exact)
@@ -785,7 +813,8 @@ def build_targets(cfg: Config, idx: Index, roles: dict[str, dict],
         if official or originals:
             off_videos = exact & idx.channels(official)
             tokens = ref_tokens(official, handles) | {"v:" + v.lower() for v in off_videos}
-            evidence = off_videos | idx.mentioning(tokens) | idx.name_hits(originals, among=exact | partial)
+            evidence = off_videos | idx.mentioning(tokens) | idx.name_hits(originals, among=exact | partial,
+                                                                                 ignore=s.get("ignore_words"))
             # 部分一致は、原曲の手がかりがあるときだけ確認候補にする。タイトルの並び（曲名・アーティスト名・
             # 歌った人の順番）は人によって違うので、位置では見分けられない。曲名を含む別のアーティスト名や
             # 別の曲名で当たったものは、手がかり（原曲のアーティスト名など）がないことで除く

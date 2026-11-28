@@ -243,6 +243,20 @@ class Catalog:
             del ext["videos"][video["id"]]
             self.dirty.add(EXTERNAL)
 
+    def update(self, video: dict) -> None:
+        """記録済みの動画の情報を新しくする（記録している場所はそのまま。メンバー限定の印は残す）。"""
+        vid = video["id"]
+        rec = self.index.get(vid)
+        if rec is None:
+            return
+        keep = {k: rec[k] for k in ("members",) if k in rec}
+        rec.clear()
+        rec.update({k: v for k, v in video.items() if k != "id"}, **keep)
+        for key, ch in self.channels.items():
+            if vid in ch["videos"]:
+                self.dirty.add(key)
+                break
+
     def get(self, vid: str) -> dict | None:
         rec = self.index.get(vid)
         return None if rec is None else {"id": vid, **rec}

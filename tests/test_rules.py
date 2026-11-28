@@ -562,3 +562,53 @@ def test_review_items_from_comments(tmp_path):
         {"kind": "playlist", "section": "ignore_playlists", "id": "PLaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "name": "A", "note": ""},
         {"kind": "playlist", "section": "ignore_playlists", "id": "PLcccccccccccccccccccccccccccccccccc", "name": "C",
          "note": "2026-11-27 自動追加"}]
+
+
+def test_ignore_words_mask_longer_song_names(tmp_path):
+    """曲名を含む別の曲名（songs にあるもの）は自動で伏せる。書いた誤判定語（ignore_words）も伏せる。
+    伏せたあとに曲名が残っていれば、これまでどおり一致する。"""
+    S = C("singer")
+    cfg = cfg_of(tmp_path, f"""
+top_favorites:
+  - name: "歌い手A"
+    channels: [{{id: "{S}", name: "歌い手A"}}]
+songs:
+  - name: "ハナ"
+    ignore_words: ["ハナミズキ"]
+  - name: "ハナビ"
+""")
+    vs = [V("a0", "【歌ってみた】ハナ / 歌い手A", ch=S),
+          V("a1", "ハナビ / 歌い手A(cover)", ch=S),              # 別の曲（songs にある）→ ハナには当てない
+          V("a2", "ハナミズキの丘", ch=S),                         # 書いた誤判定語 → 当てない
+          V("a3", "ハナビとハナのうた", ch=S, day="02")]           # 伏せたあとにもハナが残る → 部分一致
+    t, _ = targets(cfg, vs, {})
+    assert t["ハナ"].auto == {"a0"}
+    assert t["ハナ"].cand == {"a3"}
+    assert t["ハナビ"].auto == {"a1"}
+
+
+def test_ignore_words_on_channel_entry_aliases(tmp_path):
+    """チャンネル項目の ignore_words：aliases（名前）での照合の前に伏せる。"""
+    A, X = C("a"), C("x")
+    cfg = cfg_of(tmp_path, f"""
+top_favorites:
+  - name: "SORA"
+    channels: [{{id: "{A}", name: "SORA"}}]
+    aliases: ["SORA"]
+    ignore_words: ["SORA Band"]
+    other:
+      playlist: {{id: "PLotherAxxxxxxxxxxxxxxxxxxxxxxxxxx", name: "その他SORA"}}
+occasional:
+  - name: "X"
+    channels: [{{id: "{X}", name: "X"}}]
+""")
+    vs = [V("x1", "曲1 / X", X, desc="vocal: SORA", ch_title="X"),
+          V("x2", "曲2 / X", X, desc="arrange: SORA Band", ch_title="X")]
+    t, _ = targets(cfg, vs, {})
+    assert t["その他SORA"].cand == {"x1"}
+
+
+def test_ignore_words_validation(tmp_path):
+    p = tmp_path / "c.yaml"
+    p.write_text('songs:\n  - name: "A"\n    ignore_words: "B"\n', encoding="utf-8")
+    assert any("ignore_words" in e for e in rules.validate(Config(p)))
