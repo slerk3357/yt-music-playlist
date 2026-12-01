@@ -511,3 +511,46 @@ test("一時リストを作る画面の検索：語の AND・再生リスト・�
   assert.equal(skipped, 1);
   assert.deepEqual(shuffle([1, 2, 3], () => 0).sort(), [1, 2, 3]);
 });
+
+// ---- Access の JWT（静的ファイルを持つ Worker では ctx.access が渡らないため、ヘッダーの JWT を確かめる） ----
+async function accessJwt(over = {}) {
+  const now = Math.floor(Date.now() / 1000);
+  const claims = { iss: "https://team.cloudflareaccess.com", aud: ["aud-tag"], exp: now + 300, iat: now, ...over };
+  const b64 = (o) => Buffer.from(JSON.stringify(o)).toString("base64url");
+  const input = `${b64({ alg: "RS256", kid: "k1" })}.${b64(claims)}`;
+  const sig = Buffer.from(await crypto.subtle.sign("RSASSA-PKCS1-v1_5", PRIV, new TextEncoder().encode(input))).toString("base64url");
+  return `${input}.${sig}`;
+}
+
+test("Access の JWT（Cf-Access-Jwt-Assertion）で、ログインした人とサービストークンを確かめる", async () => {
+  setupWorld();
+  const certsAsked = [];
+  const ACCESS_CERTS_FETCH = async (url) => (certsAsked.push(url), new Response(JSON.stringify({ keys: [JWK] })));
+  const env = {
+    ...ENV, ACCESS_TEAM_DOMAIN: "team.cloudflareaccess.com", ACCESS_AUD: "aud-tag", ACCESS_CERTS_FETCH,
+    DECISIONS: fakeNamespace(), SYNC_CLIENT_ID: "abc.access", ALLOWED_REPOSITORY: "me/playlists", ALLOWED_REPOSITORY_ID: "123", JWKS_FETCH,
+  };
+  const w = createHandler(INDEX_DATA, SUG2);
+  const page = async (jwt, e = env) => (await w.fetch(new Request("https://mix.example/suggestions", {
+    headers: jwt ? { "Cf-Access-Jwt-Assertion": jwt } : {} }), e, {})).status;   // ctx.access はない
+  assert.equal(await page(await accessJwt({ email: "Me@gmail.com" })), 200);
+  assert.equal(certsAsked[0], "https://team.cloudflareaccess.com/cdn-cgi/access/certs");
+  assert.equal(await page(await accessJwt({ email: "other@gmail.com" })), 403);                       // ALLOWED_EMAILS にない
+  assert.equal(await page(await accessJwt({ email: "me@gmail.com", aud: ["other-app"] })), 403);       // 別のアプリ
+  assert.equal(await page(await accessJwt({ email: "me@gmail.com", iss: "https://evil.cloudflareaccess.com" })), 403);
+  assert.equal(await page(await accessJwt({ email: "me@gmail.com", exp: Math.floor(Date.now() / 1000) - 600 })), 403);
+  assert.equal(await page((await accessJwt({ email: "me@gmail.com" })).replace(/\.[^.]+$/, ".AAAA")), 403);
+  assert.equal(await page(null), 403);
+  assert.equal(await page(await accessJwt({ common_name: "abc.access" })), 403);                       // サービストークンでは画面は使えない
+  // 同期用 API：サービストークンの JWT ＋ OIDC
+  const sync = async (jwt) => (await w.fetch(new Request("https://mix.example/api/sync/decisions", {
+    headers: { "Cf-Access-Jwt-Assertion": jwt, Authorization: `Bearer ${await oidc()}` } }), env, {})).status;
+  assert.equal(await sync(await accessJwt({ common_name: "abc.access" })), 200);
+  assert.equal(await sync(await accessJwt({ common_name: "other.access" })), 403);
+  assert.equal(await sync(await accessJwt({ email: "me@gmail.com" })), 403);
+  // チームのドメインが分からなくても、発行元と AUD で確かめる
+  const env2 = { ...env, ACCESS_TEAM_DOMAIN: "" };
+  assert.equal(await page(await accessJwt({ email: "me@gmail.com" }), env2), 200);
+  assert.equal(await page(await accessJwt({ email: "me@gmail.com", iss: "https://evil.example.com" }), env2), 403);
+  assert.equal(await page(await accessJwt({ email: "me@gmail.com", aud: ["other-app"] }), env2), 403);
+});

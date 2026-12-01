@@ -8,6 +8,8 @@ export default defineMiddleware(
   accessMiddleware(() => ({
     ALLOWED_EMAILS: env.ALLOWED_EMAILS,
     SYNC_CLIENT_ID: env.SYNC_CLIENT_ID,
+    ACCESS_TEAM_DOMAIN: env.ACCESS_TEAM_DOMAIN,
+    ACCESS_AUD: env.ACCESS_AUD,
     ALLOWED_REPOSITORY: env.ALLOWED_REPOSITORY,
     ALLOWED_REPOSITORY_ID: env.ALLOWED_REPOSITORY_ID,
     remember: d1RememberJti,

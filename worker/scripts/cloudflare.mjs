@@ -8,7 +8,8 @@
 // 環境変数
 //   CLOUDFLARE_API_TOKEN   デプロイ用の API トークン（必須）
 //   CLOUDFLARE_ACCOUNT_ID  アカウント ID（トークンが複数のアカウントを使えるときだけ）
-//   ALLOWED_EMAILS         ログインを許すメールアドレス（カンマ区切り。GitHub の Variable）
+//   ALLOWED_EMAILS         （任意）さらに絞るメールアドレス（カンマ区切り。GitHub の Variable）。
+//                          ログインできるのは、もともとこの Cloudflare アカウントのメンバーだけ
 //   CF_ACCESS_CLIENT_ID    同期用のサービストークンの Client ID（GitHub の Secret。手で作ったもの）
 //   GITHUB_REPOSITORY / GITHUB_REPOSITORY_ID  同期用 API を許すリポジトリ（GitHub Actions が自動で渡す）
 //   GITHUB_ENV / GITHUB_OUTPUT                 次の手順に値を渡す（GitHub Actions が自動で渡す）
@@ -85,7 +86,6 @@ function setEnv(name, value) {
 
 function checkInputs() {
   if (!process.env.CLOUDFLARE_API_TOKEN) fail("Secret CLOUDFLARE_API_TOKEN がありません");
-  if (!emails().length) fail("Variable ALLOWED_EMAILS（ログインを許すメールアドレス）がありません");
   if (!syncClientId() || !process.env.CF_ACCESS_CLIENT_SECRET) {
     fail("Secret CF_ACCESS_CLIENT_ID / CF_ACCESS_CLIENT_SECRET（同期用のサービストークン）がありません（README のセットアップ 3）");
   }
@@ -101,12 +101,20 @@ async function syncTokenId(acc) {
 
 /**
  * Access アプリ（Worker 単位。本番とプレビューの両方を守る）。
- * - ログイン：ALLOWED_EMAILS のアドレスだけ
+ * - ログイン：この Cloudflare アカウントのメンバー（Cloudflare アカウントでログイン）。
+ *   ALLOWED_EMAILS があれば、そのアドレスに限る（Access と Worker の両方で）
  * - 同期用のサービストークン：毎日の同期（/api/sync/…）と、デプロイ時の起動確認に使う。
  *   Worker は、このトークンでは画面や「追加」「却下」を使わせない（メールアドレスのある認証だけ）。
  *   /api/sync/… は、さらに GitHub の OIDC トークンでも確かめる。
  */
-function mainApp(workerId, tokenId) {
+function mainApp(acc, workerId, tokenId) {
+  // ALLOWED_EMAILS による絞り込みは Worker 側で行う（Access ではアカウントのメンバーかどうかだけを見る）
+  const loginPolicy = {
+    name: "ログイン（この Cloudflare アカウントのメンバー）",
+    decision: "allow",
+    include: [{ cloudflare_account_member: { account_id: acc } }],
+    precedence: 1,
+  };
   return {
     name: APP_NAME,
     type: "self_hosted",
@@ -114,7 +122,7 @@ function mainApp(workerId, tokenId) {
     session_duration: "720h",
     app_launcher_visible: false,
     policies: [
-      { name: "ログイン（ALLOWED_EMAILS）", decision: "allow", include: emails().map((email) => ({ email: { email } })), precedence: 1 },
+      loginPolicy,
       { name: "同期用のサービストークン", decision: "non_identity", include: [{ service_token: { token_id: tokenId } }], precedence: 2 },
     ],
   };
@@ -141,37 +149,65 @@ async function finish() {
   if (!worker) fail(`Worker「${WORKER}」が見つかりません`);
   const host = `${WORKER}.${await subdomain(acc)}.workers.dev`;
 
-  // Worker のシークレット（Worker の中での確認に使う値。値は GitHub 側の設定から入れる）
   checkInputs();
   const tokenId = await syncTokenId(acc);
-  const secrets = {
-    ALLOWED_EMAILS: emails().join(","),
-    SYNC_CLIENT_ID: syncClientId(),
-    ALLOWED_REPOSITORY: process.env.GITHUB_REPOSITORY || "",
-    ALLOWED_REPOSITORY_ID: process.env.GITHUB_REPOSITORY_ID || "",
-  };
-  for (const [name, text] of Object.entries(secrets)) {
-    if (!text) fail(`${name} の値がありません`);
-    await cf("PUT", `/accounts/${acc}/workers/scripts/${WORKER}/secrets`, { name, text, type: "secret_text" });
-  }
-  console.log(`Worker のシークレットを設定しました: ${Object.keys(secrets).join(", ")}`);
 
   // Access：ログインと同期用のサービストークン（Worker 全体。/api/sync/ も Access の内側）
+  let app;
   try {
-    await putApp(acc, await findApp(acc, APP_NAME), mainApp(worker.id, tokenId));
+    app = await putApp(acc, await findApp(acc, APP_NAME), mainApp(acc, worker.id, tokenId));
     const old = await findApp(acc, OLD_SYNC_APP_NAME);
     if (old) await cf("DELETE", `/accounts/${acc}/access/apps/${old.id}`);
   } catch (e) {
     fail(`Access を設定できませんでした: ${e.message}。Cloudflare Zero Trust をまだ始めていなければ、ダッシュボードの Zero Trust を一度開いてチーム名を決め、Free プランで始めてください。`
       + "API トークンに Access の権限があるかも確認してください（README のセットアップ）");
   }
-  console.log(`Access を設定しました: ログインを許すメールアドレス ${emails().length} 件、同期用のサービストークン 1 件`);
+  console.log(`Access を設定しました: ログインはこのアカウントのメンバー${emails().length ? `（さらに Worker で ${emails().length} 件のアドレスに限る）` : ""}、同期用のサービストークン 1 件`);
+  // Access の JWT を Worker が確かめるための値（静的ファイルを持つ Worker には ctx.access が渡らないため）
+  const team = await cf("GET", `/accounts/${acc}/access/organizations`).then((o) => o?.auth_domain || "").catch(() => "");
+  if (!team) console.log("::warning::Zero Trust のチームのドメインを読めませんでした（Worker は JWT の発行元から判断します）");
+
+  // Worker のシークレット（Worker の中での確認に使う値。値は GitHub 側の設定と Access から入れる）
+  const secrets = {
+    SYNC_CLIENT_ID: syncClientId(),
+    ALLOWED_REPOSITORY: process.env.GITHUB_REPOSITORY || "",
+    ALLOWED_REPOSITORY_ID: process.env.GITHUB_REPOSITORY_ID || "",
+    ACCESS_AUD: app?.aud || "",
+  };
+  if (team) secrets.ACCESS_TEAM_DOMAIN = team;
+  // ALLOWED_EMAILS がなければ、アカウントのメンバーなら誰でも使える（Worker 側の追加の絞り込みなし）
+  if (emails().length) secrets.ALLOWED_EMAILS = emails().join(",");
+  else await cf("DELETE", `/accounts/${acc}/workers/scripts/${WORKER}/secrets/ALLOWED_EMAILS`).catch(() => null);
+  for (const [name, text] of Object.entries(secrets)) {
+    if (!text) fail(`${name} の値がありません`);
+    await cf("PUT", `/accounts/${acc}/workers/scripts/${WORKER}/secrets`, { name, text, type: "secret_text" });
+  }
+  console.log(`Worker のシークレットを設定しました: ${Object.keys(secrets).join(", ")}`);
+
+  // Access が効いているか確かめる（ログインしていないリクエストが、Access のログイン画面へ送られること）
+  await checkProtected(`https://${host}/`);
 
   // 毎日の同期が Worker の URL を知るための記録（commit する）
   const url = `https://${host}`;
   writeFileSync(new URL("../deployment.json", import.meta.url), `${JSON.stringify({ url, worker: WORKER }, null, 2)}\n`);
   if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `url=${url}\n`);
   console.log(`URL: ${url}`);
+}
+
+/** ログインしていないリクエストが Access に止められるかを確かめる（設定が行き渡るまで少し待つ）。 */
+async function checkProtected(url) {
+  for (let i = 0; i < 6; i++) {
+    const res = await fetch(url, { redirect: "manual" }).catch(() => null);
+    const loc = res?.headers.get("location") || "";
+    if (res && ((res.status >= 300 && res.status < 400 && /cloudflareaccess\.com|\/cdn-cgi\/access\//.test(loc)) || res.status === 401)) {
+      console.log("Access が効いていることを確かめました（ログインしていないと、ログイン画面に送られます）");
+      return;
+    }
+    if (process.env.CF_CHECK_WAIT !== "0") await new Promise((r) => setTimeout(r, 10_000));
+  }
+  console.log(`::warning::${url} を開いてもログイン画面に送られません。Zero Trust → Access controls → Applications に「${APP_NAME}」があり、`
+    + "対象（Destinations）が Worker になっているかを確認してください。ログイン方法に Cloudflare アカウントがない場合は、"
+    + "Zero Trust → Integrations → Identity providers で「Cloudflare」を追加してください");
 }
 
 const commands = { prepare, finish };

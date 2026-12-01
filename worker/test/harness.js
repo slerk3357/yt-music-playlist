@@ -49,6 +49,9 @@ export function createHandler(index, suggestions, review) {
   app.use(accessMiddleware((c) => ({
     ALLOWED_EMAILS: c.env?.ALLOWED_EMAILS,
     SYNC_CLIENT_ID: c.env?.SYNC_CLIENT_ID,
+    ACCESS_TEAM_DOMAIN: c.env?.ACCESS_TEAM_DOMAIN,
+    ACCESS_AUD: c.env?.ACCESS_AUD,
+    accessFetch: c.env?.ACCESS_CERTS_FETCH,
     ALLOWED_REPOSITORY: c.env?.ALLOWED_REPOSITORY,
     ALLOWED_REPOSITORY_ID: c.env?.ALLOWED_REPOSITORY_ID,
     fetchImpl: c.env?.JWKS_FETCH,
