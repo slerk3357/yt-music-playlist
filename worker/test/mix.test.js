@@ -3,7 +3,7 @@ import test from "node:test";
 import {
   clampCount, intentUrl, musicUrl, parseWatchRedirect, pickMix, safeEqual, sample, watchVideosUrl,
 } from "../src/mix.js";
-import { ROUTE_TABLE, createHandler } from "./harness.js";
+import { PAGE_TABLE, ROUTE_TABLE, createHandler } from "./harness.js";
 
 // 決まった順に値を返す乱数
 function seq(...values) {
@@ -139,12 +139,18 @@ test("一時リストを作れなければ watch_videos の URL へ", async () =
   assert.match(res.headers.get("location"), /^https:\/\/www\.youtube\.com\/watch_videos\?video_ids=/);
 });
 
+// 画面（pages/）は loader の結果を JSON で受け取って確かめる（harness.js）
+const props = async (w, path, env = ENV) => {
+  const res = await w.fetch(new Request(`https://mix.example${path}`), env, CTX);
+  assert.equal(res.status, 200, path);
+  return res.json();
+};
+
 test("メニューに各ミックスへのリンクがある", async () => {
   setupWorld();
-  const res = await worker.fetch(new Request("https://mix.example/"), ENV, CTX);
-  const html = await res.text();
-  assert.match(html, /href="\/random"/);
-  assert.match(html, /href="\/top\/A"/);
+  const m = await props(worker, "/");
+  assert.deepEqual(m.tops, [{ name: "A", href: "/top/A", playlists: 3 }]);
+  assert.equal(m.playlists, 5);
 });
 
 
@@ -157,10 +163,12 @@ test("ビルド時の組み込み（embed-data.mjs）：data/mix/ がなけれ�
 test("ルートのファイル構成（Void の routes/）", () => {
   const paths = ROUTE_TABLE.map((r) => `${Object.keys(r.module).filter((k) => k === k.toUpperCase()).join(",")} ${r.path}`).sort();
   assert.deepEqual(paths, [
-    "GET /", "GET /hand", "GET /hand/:n", "GET /playlists", "GET /random", "GET /review",
-    "GET /suggestions", "GET /suggestions/:n", "GET /top/:name",
+    "GET /hand/:n", "GET /playlists", "GET /random", "GET /suggestions/:n", "GET /top/:name",
     "GET /api/sync/decisions", "POST /api/decide", "POST /api/sync/ack",
   ].sort());
+  // 画面は pages/（React）
+  assert.deepEqual(PAGE_TABLE.map((p) => p.path).sort(), ["/", "/hand", "/review", "/suggestions"]);
+  for (const p of PAGE_TABLE) assert.equal(typeof p.module.loader, "function", p.path);
 });
 
 test("ALLOWED_EMAILS が空なら Access の認証だけで使える", async () => {
@@ -183,18 +191,18 @@ const SUG = {
 test("提案ページに提案先ごとの一覧と開くボタンがある", async () => {
   setupWorld();
   const w = createHandler(INDEX_DATA, SUG);
-  const html = await (await w.fetch(new Request("https://mix.example/suggestions"), ENV, CTX)).text();
-  assert.match(html, /提案先: その他A（60 曲）/);
-  assert.match(html, /まとめて YouTube で開く/);
-  assert.match(html, /提案先: 曲X（1 曲）/);
-  assert.match(html, /決定の保存先（D1）が使えないため/);   // 保存先がなければボタンは出さない
-  assert.doesNotMatch(html, /class="act add"/);
-  assert.match(html, /href="\/suggestions\/0\?p=0"/);
-  assert.match(html, /href="\/suggestions\/0\?p=1"/);            // 60曲 → 50曲ずつ2つ
-  assert.match(html, /list=PLother/);
-  assert.match(html, /今入っている: その他の曲/);
-  const menu = await (await w.fetch(new Request("https://mix.example/"), ENV, CTX)).text();
-  assert.match(menu, /href="\/suggestions"/);
+  const v = await props(w, "/suggestions");
+  assert.equal(v.total, 61);
+  assert.deepEqual(v.groups.map((g) => [g.name, g.items.length]), [["その他A", 60], ["曲X", 1]]);
+  assert.equal(v.canDecide, false);                                  // 保存先がなければボタンは出さない
+  assert.ok(v.groups[0].items.every((it) => !it.canDecide));
+  assert.deepEqual(v.groups[0].opens.map((o) => [o.from, o.to, o.youtube, o.music]), [
+    [1, 50, "/suggestions/0?p=0", "/suggestions/0?p=0&to=music"],
+    [51, 60, "/suggestions/0?p=1", "/suggestions/0?p=1&to=music"]]);   // 60曲 → 50曲ずつ2つ
+  assert.match(v.groups[0].playlistUrl, /list=PLother/);
+  assert.equal(v.groups[1].playlistUrl, null);
+  assert.deepEqual(v.groups[0].items[0].in, ["その他の曲"]);
+  assert.equal((await props(w, "/")).counts.suggestions, 61);
 });
 
 test("提案を YouTube の一時リストで開く（50曲ずつ）", async () => {
@@ -239,12 +247,13 @@ function post(path, body, headers = {}) {
 test("提案ページに埋め込み再生と追加・却下のボタンがある", async () => {
   setupWorld();
   const env = { ...ENV, DECISIONS: fakeNamespace() };
-  const html = await (await createHandler(INDEX_DATA, SUG2).fetch(new Request("https://mix.example/suggestions"), env, CTX)).text();
-  assert.match(html, /class="play" data-v="vid00000001"/);
-  assert.match(html, /i\.ytimg\.com\/vi\/vid00000001\/mqdefault\.jpg/);
-  assert.match(html, /youtube-nocookie\.com\/embed\//);         // ▶ で埋め込みの動画に差し替える
-  assert.match(html, /「その他A」に追加<\/button>/);
-  assert.match(html, /却下<\/button>/);
+  const v = await props(createHandler(INDEX_DATA, SUG2), "/suggestions", env);
+  const it = v.groups[0].items[0];
+  assert.equal(v.canDecide, true);
+  assert.equal(it.id, "vid00000001");
+  assert.equal(it.canDecide, true);
+  assert.equal(it.canMisc, false);                                   // 「その他の曲」の再生リストがない
+  assert.equal(it.action, "");
 });
 
 test("追加・却下を送ると保存され、ページと一時リストに反映される", async () => {
@@ -261,9 +270,12 @@ test("追加・却下を送ると保存され、ページと一時リストに�
   res = await w.fetch(post("/api/decide", { target: "PLother", video: VID(2), action: "reject" }), env, CTX);
   assert.equal((await res.json()).label, "却下");
 
-  const html = await (await w.fetch(new Request("https://mix.example/suggestions"), env, CTX)).text();
-  assert.match(html, /data-v="vid00000001" data-action="add"/);
-  assert.match(html, /追加予定（次回の同期で反映）/);
+  const v = await props(w, "/suggestions", env);
+  const byId = Object.fromEntries(v.groups[0].items.map((x) => [x.id, x]));
+  assert.equal(byId[VID(1)].action, "add");
+  assert.equal(byId[VID(1)].label, "追加予定（次回の同期で反映）");
+  assert.equal(byId[VID(2)].action, "reject");
+  assert.equal(v.groups[0].opens[0].to, 1);                          // まとめて開くのは、まだ決めていない1曲だけ
   const j = await (await w.fetch(new Request("https://mix.example/suggestions/0?format=json"), env, CTX)).json();
   assert.deepEqual(j.videos, [VID(3)]);                          // まとめて開くのは、まだ決めていない曲だけ
 
@@ -286,51 +298,72 @@ test("決定の送信は同じ画面からの、今の提案にある曲だけ",
   assert.equal((await w.fetch(post("/api/decide", ok), { ...env, DECISIONS: undefined }, CTX)).status, 503);
 });
 
-function jwtWith(payload) {
+// GitHub の OIDC トークンの代わり：テスト用の鍵で署名し、公開鍵は JWKS_FETCH で返す
+const { publicKey: PUB, privateKey: PRIV } = await crypto.subtle.generateKey(
+  { name: "RSASSA-PKCS1-v1_5", modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: "SHA-256" }, true, ["sign", "verify"]);
+const JWK = { ...(await crypto.subtle.exportKey("jwk", PUB)), kid: "k1" };
+const JWKS_FETCH = async () => new Response(JSON.stringify({ keys: [JWK] }));
+let jtiN = 0;
+async function oidc(over = {}) {
+  const now = Math.floor(Date.now() / 1000);
+  const claims = {
+    iss: "https://token.actions.githubusercontent.com", aud: "https://mix.example", exp: now + 300, iat: now, nbf: now,
+    repository: "me/playlists", repository_id: "123", ref: "refs/heads/main",
+    workflow_ref: "me/playlists/.github/workflows/sync.yml@refs/heads/main", runner_environment: "github-hosted",
+    jti: `j${++jtiN}`, ...over,
+  };
   const b64 = (o) => Buffer.from(JSON.stringify(o)).toString("base64url");
-  return `${b64({ alg: "RS256" })}.${b64(payload)}.sig`;
+  const input = `${b64({ alg: "RS256", kid: "k1", typ: "JWT" })}.${b64(claims)}`;
+  const sig = Buffer.from(await crypto.subtle.sign("RSASSA-PKCS1-v1_5", PRIV, new TextEncoder().encode(input))).toString("base64url");
+  return `${input}.${sig}`;
 }
 
-test("同期用 API：サービストークンの Client ID で確かめ、決定を返し、反映結果を記録する", async () => {
+test("同期用 API：GitHub の OIDC トークンで確かめ、決定を返し、反映結果を記録する", async () => {
   setupWorld();
   const ns = fakeNamespace();
-  const env = { ...ENV, DECISIONS: ns, SYNC_CLIENT_ID: "abc.access" };
+  const env = { ...ENV, DECISIONS: ns, ALLOWED_REPOSITORY: "me/playlists", ALLOWED_REPOSITORY_ID: "123", JWKS_FETCH };
   const w = createHandler(INDEX_DATA, SUG2);
   await w.fetch(post("/api/decide", { target: "PLother", video: VID(1), action: "add" }), env, CTX);
-  // Access が通したサービストークンのリクエスト（メールアドレスなし、common_name が Client ID）
-  const svc = { access: { getIdentity: async () => ({}) } };
-  const get = (cn) => new Request("https://mix.example/api/sync/decisions", {
-    headers: cn ? { "Cf-Access-Jwt-Assertion": jwtWith({ common_name: cn, type: "app" }) } : {},
+  // /api/sync/ は Access を素通しにしてあるので、Access の情報（ctx.access）はない
+  const get = (token) => new Request("https://mix.example/api/sync/decisions", {
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
   });
-  assert.equal((await w.fetch(get(null), env, svc)).status, 403);                          // トークンの情報なし
-  assert.equal((await w.fetch(get("other.access"), env, svc)).status, 403);                 // 別のトークン
-  assert.equal((await w.fetch(get("abc.access"), env, {})).status, 403);                    // Access を通っていない
-  assert.equal((await w.fetch(get("abc.access"), { ...env, SYNC_CLIENT_ID: "" }, svc)).status, 403);
-  // ログインした人（メールアドレスあり）は同期用 API を使えない
-  assert.equal((await w.fetch(get(null), env, CTX)).status, 403);
-  // getIdentity() から読めても通す
-  const svc2 = { access: { getIdentity: async () => ({ common_name: "abc.access" }) } };
-  assert.equal((await w.fetch(get(null), env, svc2)).status, 200);
-  // サービストークンでは、画面や /api/decide は使えない（トークンが漏れても決定は送れない）
-  assert.equal((await w.fetch(new Request("https://mix.example/suggestions"), env, svc2)).status, 403);
-  assert.equal((await w.fetch(post("/api/decide", { target: "PLother", video: VID(2), action: "add" }), env, svc2)).status, 403);
-  const { decisions } = await (await w.fetch(get("abc.access"), env, svc)).json();
+  const status = async (token, e = env) => (await w.fetch(get(token), e, {})).status;
+  assert.equal(await status(null), 403);                                                     // トークンなし
+  assert.equal(await status(await oidc({ repository: "evil/playlists" })), 403);              // 別のリポジトリ
+  assert.equal(await status(await oidc({ repository_id: "999" })), 403);                      // 作り直された同名のリポジトリ
+  assert.equal(await status(await oidc({ ref: "refs/heads/dev" })), 403);                     // main 以外
+  assert.equal(await status(await oidc({ workflow_ref: "me/playlists/.github/workflows/tools.yml@refs/heads/main" })), 403);
+  assert.equal(await status(await oidc({ runner_environment: "self-hosted" })), 403);
+  assert.equal(await status(await oidc({ aud: "https://other.example" })), 403);              // 別の宛先
+  assert.equal(await status(await oidc({ exp: Math.floor(Date.now() / 1000) - 600 })), 403); // 期限切れ
+  assert.equal(await status(await oidc(), { ...env, ALLOWED_REPOSITORY_ID: "" }), 403);       // 設定なし
+  const forged = (await oidc()).replace(/\.[^.]+$/, ".AAAA");
+  assert.equal(await status(forged), 403);                                                   // 署名が違う
+  const once = await oidc();
+  assert.equal(await status(once), 200);
+  assert.equal(await status(once), 403);                                                     // 使い回し
+  // OIDC トークンでは、画面や /api/decide は使えない
+  const bearer = { Authorization: `Bearer ${await oidc()}` };
+  assert.equal((await w.fetch(new Request("https://mix.example/suggestions", { headers: bearer }), env, {})).status, 403);
+  assert.equal((await w.fetch(post("/api/decide", { target: "PLother", video: VID(2), action: "add" }, bearer), env, {})).status, 403);
+  const { decisions } = await (await w.fetch(get(await oidc()), env, {})).json();
   assert.equal(decisions.length, 1);
   const d = decisions[0];
   assert.equal(d.target_name, "その他A");
 
-  const ack = (results) => new Request("https://mix.example/api/sync/ack", {
+  const ack = async (results) => new Request("https://mix.example/api/sync/ack", {
     method: "POST",
-    headers: { "Cf-Access-Jwt-Assertion": jwtWith({ common_name: "abc.access" }), "Content-Type": "application/json" },
+    headers: { Authorization: `Bearer ${await oidc()}`, "Content-Type": "application/json" },
     body: JSON.stringify({ results }),
   });
   // 古い decided_at の結果は無視する
-  let r = await (await w.fetch(ack([{ ...d, decided_at: "old", result: "added" }]), env, svc)).json();
+  let r = await (await w.fetch(await ack([{ ...d, decided_at: "old", result: "added" }]), env, {})).json();
   assert.equal(r.acknowledged, 0);
-  r = await (await w.fetch(ack([{ target: d.target, video: d.video, decided_at: d.decided_at, result: "added" }]), env, svc)).json();
+  r = await (await w.fetch(await ack([{ target: d.target, video: d.video, decided_at: d.decided_at, result: "added" }]), env, {})).json();
   assert.equal(r.acknowledged, 1);
-  const html = await (await w.fetch(new Request("https://mix.example/suggestions"), env, CTX)).text();
-  assert.match(html, /追加済み/);
+  const v = await props(w, "/suggestions", env);
+  assert.equal(v.groups[0].items.find((x) => x.id === VID(1)).label, "追加済み");
   // 反映済みの追加は取り消せない（このシステムは曲を消さない）
   const res = await w.fetch(post("/api/decide", { target: "PLother", video: VID(1), action: "none" }), env, CTX);
   assert.equal(res.status, 409);
@@ -350,8 +383,9 @@ test("「その他の曲に追加」のボタンと決定", async () => {
       { ...SUG2.groups[0].items[0], in: ["夜の曲"] },
       { ...SUG2.groups[0].items[1], in: ["その他の曲"] } ] }] };   // すでに「その他の曲」にある曲にはボタンを出さない
   const w = createHandler(INDEX_DATA, sug);
-  const html = await (await w.fetch(new Request("https://mix.example/suggestions"), env, CTX)).text();
-  assert.equal((html.match(/class="act misc" data-a="misc">「その他の曲」に追加/g) || []).length, 1);
+  const v = await props(w, "/suggestions", env);
+  assert.deepEqual(v.misc, { id: "PLmiscX", name: "その他の曲" });
+  assert.deepEqual(v.groups[0].items.map((x) => x.canMisc), [true, false]);
   const res = await w.fetch(post("/api/decide", { target: "PLother", video: VID(1), action: "misc" }), env, CTX);
   assert.equal(res.status, 200);
   const r = await res.json();
@@ -360,7 +394,7 @@ test("「その他の曲に追加」のボタンと決定", async () => {
   // その他の曲の再生リストがないときは受け付けない
   const w2 = createHandler(INDEX_DATA, SUG2);
   assert.equal((await w2.fetch(post("/api/decide", { target: "PLother", video: VID(2), action: "misc" }), env, CTX)).status, 400);
-  assert.doesNotMatch(await (await w2.fetch(new Request("https://mix.example/suggestions"), env, CTX)).text(), /class="act misc"/);
+  assert.ok((await props(w2, "/suggestions", env)).groups[0].items.every((x) => !x.canMisc));
 });
 
 test("stateLabel：その他の曲に追加", () => {
@@ -372,13 +406,12 @@ test("手で追加してほしい曲：メニューのお知らせ・手順・Yo
   const ids = Array.from({ length: 51 }, (_, i) => VID(100 + i));
   const sug = { ...SUG2, hand: [{ name: "未仕分け", id: "PLunsortedX", items: ids.map((id) => ({ id, title: `曲${id}`, channel: "B" })) }] };
   const w = createHandler(INDEX_DATA, sug);
-  const menuHtml = await (await w.fetch(new Request("https://mix.example/"), ENV, CTX)).text();
-  assert.match(menuHtml, /手で追加してほしい曲が 51 曲あります/);
-  const html = await (await w.fetch(new Request("https://mix.example/hand"), ENV, CTX)).text();
-  assert.match(html, /YouTube Music ではなく YouTube です/);
-  assert.match(html, /1〜50曲目/);
-  assert.match(html, /51〜51曲目/);
-  assert.doesNotMatch(html, /to=music/);                                // YouTube Music では開かない
+  assert.equal((await props(w, "/")).counts.hand, 51);
+  const h = await props(w, "/hand");
+  assert.equal(h.total, 51);
+  assert.deepEqual(h.groups[0].opens.map((o) => [o.from, o.to, o.youtube, o.intent]), [
+    [1, 50, "/hand/0?p=0", "/hand/0?p=0&app=intent"], [51, 51, "/hand/0?p=1", "/hand/0?p=1&app=intent"]]);
+  assert.match(h.groups[0].playlistUrl, /list=PLunsortedX/);
   const j = await (await w.fetch(new Request("https://mix.example/hand/0?p=1&format=json"), ENV, CTX)).json();
   assert.deepEqual(j.videos, [VID(150)]);
   assert.match(j.open_url, /^https:\/\/www\.youtube\.com\//);
@@ -386,8 +419,7 @@ test("手で追加してほしい曲：メニューのお知らせ・手順・Yo
   assert.match(a.open_url, /^intent:\/\/.*package=com\.google\.android\.youtube/);
   assert.equal((await w.fetch(new Request("https://mix.example/hand/5"), ENV, CTX)).status, 404);
   // ないときはお知らせを出さない
-  const plain = await (await createHandler(INDEX_DATA, SUG2).fetch(new Request("https://mix.example/"), ENV, CTX)).text();
-  assert.doesNotMatch(plain, /class="notice"/);
+  assert.equal((await props(createHandler(INDEX_DATA, SUG2), "/")).counts.hand, 0);
 });
 
 test("要確認：メニューのお知らせと一覧（チャンネル・再生リスト）", async () => {
@@ -396,13 +428,11 @@ test("要確認：メニューのお知らせと一覧（チャンネル・再�
     { kind: "channel", section: "ignore_channels", id: "UCxxxxxxxxxxxxxxxxxxxxxx", name: "新しい人", note: "2026-11-27 自動追加：「その他の曲」の「曲」" },
     { kind: "playlist", section: "ignore_playlists", id: "PLyyyy", name: "作業用 <BGM>", note: "2026-11-27 自動追加" }] };
   const w = createHandler(INDEX_DATA, SUG2, review);
-  const menuHtml = await (await w.fetch(new Request("https://mix.example/"), ENV, CTX)).text();
-  assert.match(menuHtml, /要確認の項目が 2 件あります/);
-  const html = await (await w.fetch(new Request("https://mix.example/review"), ENV, CTX)).text();
-  assert.match(html, /チャンネル（ignore_channels）（1 件）/);
-  assert.match(html, /href="https:\/\/www\.youtube\.com\/channel\/UCxxxxxxxxxxxxxxxxxxxxxx"/);
-  assert.match(html, /作業用 &lt;BGM&gt;/);                       // エスケープする
-  assert.match(html, /「# 要確認…」のコメントを消します/);
-  const none = await (await createHandler(INDEX_DATA, SUG2).fetch(new Request("https://mix.example/review"), ENV, CTX)).text();
-  assert.match(none, /要確認の項目はありません/);
+  assert.equal((await props(w, "/")).counts.review, 2);
+  const r = await props(w, "/review");
+  assert.deepEqual(r.sections.map((x) => [x.kind, x.items.length]), [["channel", 1], ["playlist", 1]]);
+  assert.equal(r.sections[0].items[0].url, "https://www.youtube.com/channel/UCxxxxxxxxxxxxxxxxxxxxxx");
+  assert.equal(r.sections[1].items[0].name, "作業用 <BGM>");          // エスケープは React が行う
+  assert.match(r.sections[0].todo, /「# 要確認…」のコメントを消します/);
+  assert.deepEqual((await props(createHandler(INDEX_DATA, SUG2), "/review")).sections, []);
 });

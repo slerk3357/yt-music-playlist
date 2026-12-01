@@ -1,4 +1,4 @@
-// 各ルート（routes/）の処理。Hono の Context（c）を受け取り、Response を返す。
+// 各ルート（routes/。画面以外）の処理。画面は pages/（React）にある。Hono の Context（c）を受け取り、Response を返す。
 //
 // c.get("data")      : { index, sug, review, sugIndex }（ビルド時に組み込んだデータ。middleware/02.context.js）
 // c.get("decisions") : DecisionLog（決定の保存先。D1）
@@ -9,9 +9,7 @@ import { ACTIONS, stateLabel } from "./decisions.js";
 import {
   MAX_VIDEOS, YT_PACKAGE, intentUrl, musicUrl, parseWatchRedirect, pickMix, watchVideosUrl, youtubeUrl,
 } from "./mix.js";
-import {
-  EMPTY_REVIEW, EMPTY_SUGGESTIONS, decisionMap, handPage, menu, reviewPage, suggestionIndex, suggestionsPage, undecided,
-} from "./pages.js";
+import { EMPTY_REVIEW, EMPTY_SUGGESTIONS, readDecisions, suggestionIndex, undecided } from "./views.ts";
 
 /** 組み込んだデータから、ルートで使うデータを作る。 */
 export function buildData(index, suggestions, review) {
@@ -21,8 +19,6 @@ export function buildData(index, suggestions, review) {
 
 const NO_STORE = { "Cache-Control": "no-store" };
 
-export const html = (body, status = 200) =>
-  new Response(body, { status, headers: { "Content-Type": "text/html; charset=utf-8", ...NO_STORE } });
 export const text = (body, status = 200) =>
   new Response(body, { status, headers: { "Content-Type": "text/plain; charset=utf-8", ...NO_STORE } });
 export const json = (data, status = 200) =>
@@ -47,23 +43,7 @@ const wantsJson = (q) => q.format === "json";
 const pageOf = (q) => Math.max(0, Number.parseInt(q.p ?? "0", 10) || 0);
 const tempList = (c, ids) => (c.get("resolveTemporaryList") || resolveTemporaryList)(ids).catch(() => null);
 
-async function readDecisions(c) {
-  const log = c.get("decisions");
-  if (!log) return null;
-  try {
-    return decisionMap(await log.list());
-  } catch {
-    return null;
-  }
-}
-
-// ---- 画面 ------------------------------------------------------------------------------
-
-/** GET / メニュー */
-export function menuRoute(c) {
-  const { index, sug, review } = c.get("data");
-  return html(menu(index, sug, review));
-}
+// ---- 一時リストへのリダイレクト ----------------------------------------------------------
 
 /** GET /random・/playlists?k=3・/top/<name> ミックス（YouTube Music の一時リストへ 302） */
 export async function mixRoute(c, mode) {
@@ -77,11 +57,6 @@ export async function mixRoute(c, mode) {
   const target = music ? (q.app === "intent" ? intentUrl(music) : music) : watchVideosUrl(mix.videos);
   if (wantsJson(q)) return json({ ...mix, temporary_list: temp?.list ?? null, music_url: music, open_url: target });
   return redirect(target);
-}
-
-/** GET /suggestions 追加の提案（提案先ごと） */
-export async function suggestionsRoute(c) {
-  return html(suggestionsPage(c.get("data").sug, await readDecisions(c)));
 }
 
 /** GET /suggestions/<n>?p=0 n 番目の提案先の、まだ決めていない曲を50曲ずつ一時リストで開く（to=music で YouTube Music） */
@@ -101,11 +76,6 @@ export async function suggestionsOpenRoute(c) {
   return redirect(target);
 }
 
-/** GET /hand 手で追加してほしい曲（クォータが足りない日の分） */
-export function handRoute(c) {
-  return html(handPage(c.get("data").sug));
-}
-
 /** GET /hand/<n>?p=0 n 番目の再生リストに手で追加してほしい曲を、50曲ずつ YouTube アプリの一時リストで開く */
 export async function handOpenRoute(c) {
   const q = query(c);
@@ -118,11 +88,6 @@ export async function handOpenRoute(c) {
   const target = q.app === "intent" ? intentUrl(yt, YT_PACKAGE) : yt;
   if (wantsJson(q)) return json({ name: g.name, videos: ids, temporary_list: temp?.list ?? null, open_url: target });
   return redirect(target);
-}
-
-/** GET /review 要確認（config.yaml で「# 要確認」が付いている項目） */
-export function reviewRoute(c) {
-  return html(reviewPage(c.get("data").review));
 }
 
 // ---- API -------------------------------------------------------------------------------

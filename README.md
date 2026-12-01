@@ -87,16 +87,31 @@ Google Cloud の OAuth 設定の代わりに、Google Apps Script で「YouTube 
 
 > **ブランドアカウントの注意：** Apps Script が操作できるのは、そのGoogleアカウント本体のチャンネルだけです。ブランドアカウントのチャンネルで再生リストを管理している場合は、末尾の「別の認証方法」を使ってください。
 
-### 3. GitHub に登録
+### 3. Cloudflare（ミックスAPI。初回のみ）
+ミックスと「追加の提案」などの画面は Cloudflare Workers で動きます。Cloudflare 側の設定（Worker・データベース・ログイン（Access）・シークレット）は、GitHub Actions の「deploy-worker」が API トークンで自動で行います。手作業は次の3つだけです。
+
+1. **workers.dev のサブドメイン:** [Cloudflare のダッシュボード](https://dash.cloudflare.com/) で Workers & Pages を一度開き、サブドメイン（`<名前>.workers.dev`）を決めます（決めてあれば不要）。
+2. **Zero Trust を始める:** ダッシュボードの Zero Trust を一度開き、チーム名を決めて **Free** プランで始めます（始めてあれば不要。ログイン画面に使います）。
+3. **API トークン:** [このリンク](https://dash.cloudflare.com/profile/api-tokens?permissionGroupKeys=%5B%7B%22key%22%3A%22workers_scripts%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22d1%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22account_settings%22%2C%22type%22%3A%22read%22%7D%2C%7B%22key%22%3A%22access%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22access_acct%22%2C%22type%22%3A%22edit%22%7D%5D&accountId=*&zoneId=all&name=yt-music-playlist-deploy) を開くと、必要な権限が入力済みのトークン作成画面になります。
+   - 権限が次の5つになっていることを確かめます（足りなければ追加）：Workers Scripts **Edit**、D1 **Edit**、Account Settings **Read**、Access: Apps and Policies **Edit**、Access: Service Tokens **Edit**
+   - Account Resources は**自分のアカウントだけ**にします。有効期限は任意です（期限付きにしたら、切れる前に作り直して Secret を更新）。
+   - 作成すると表示されるトークンを控えます（一度しか表示されません）。
+
+### 4. GitHub に登録
 非公開リポジトリの Settings → Secrets and variables → Actions に、次を登録します。
 
-| 名前 | 値 |
-|---|---|
-| `YT_TOKEN_URL` | ウェブアプリのURL |
+| 種類 | 名前 | 値 |
+|---|---|---|
+| Secret | `YT_TOKEN_URL` | Apps Script のウェブアプリの URL |
+| Secret | `CLOUDFLARE_API_TOKEN` | 3. で作った Cloudflare の API トークン |
+| Variable | `ALLOWED_EMAILS` | ミックスAPIにログインするメールアドレス（複数ならカンマ区切り） |
+| Secret | `CLOUDFLARE_ACCOUNT_ID` | （トークンが複数のアカウントを使えるときだけ）アカウント ID |
 
-URL だけが漏れても、トークンは受け取れません（GitHub の OIDC トークンが必要なため）。URL を秘密にしているのは、無関係な人に叩かれないようにするためです。
+保存しておく秘密は、この2つ（3つ）だけです。
+- `YT_TOKEN_URL` は URL だけが漏れてもトークンは受け取れません（GitHub の OIDC トークンが必要なため）。秘密にしているのは、無関係な人に叩かれないようにするためです。
+- 毎日の同期とミックスAPIの間も、GitHub の OIDC トークンで確かめます（Worker が GitHub の公開鍵で署名を確かめる）。そのための鍵やサービストークンはありません。
 
-### 4. 設定ファイル
+### 5. 設定ファイル
 今の再生リストから下書きを作れます。Actions →「playlist-tools」→「Run workflow」で、command に `draft_config` を選んで実行すると、`config.draft.yaml` ができます。実行結果の画面の **Artifacts**（`config-draft`）からダウンロードできます（7日で消えます。サマリーにも表示されます）。下書きはリポジトリにはコミットしません。YouTube を読み書きするコマンドは、Apps Script の認証のため GitHub Actions の中でだけ動きます。
 
 手元では、整合性の確認と整形だけを行います。
@@ -116,10 +131,12 @@ python -m ytpl.check --fix            # 整形（クオート・インデント�
 git config core.hooksPath .githooks   # 以後、config.yaml をコミットするたびに自動で確認
 ```
 
-### 5. 試運転 → 本番
+### 6. 試運転 → 本番
 1. Actions →「playlist-sync」→「Run workflow」（dry_run にチェック）を実行し、サマリーで追加予定を確認
 2. 問題なければ dry_run を外して実行。初回は既存曲の取り込みが多いため、1日約170件ずつ数日かけて追加されます
-3. 以降は毎日自動で動きます
+3. 同期が終わると「deploy-worker」が自動で動き、ミックスAPIがデプロイされます。サマリーと `worker/deployment.json` に URL（`https://yt-music-playlist-mix.<サブドメイン>.workers.dev`）が出ます
+4. スマホでその URL を開き、`ALLOWED_EMAILS` のアドレスでログインして（メールに届くワンタイムコード、または Cloudflare アカウント）、ホーム画面に追加します
+5. 以降は毎日自動で動きます
 
 ## ふだんの使い方
 - **「未仕分け」を見て、手動で振り分けてから「未仕分け」から消す**だけです。システムは「未仕分け」から曲を消しません。一度消した曲が、もう一度入ることはありません。
@@ -162,63 +179,24 @@ git config core.hooksPath .githooks   # 以後、config.yaml をコミットす�
 1. 毎日の同期が、ミックス用の索引 `data/mix/index.json`（と追加の提案・要確認の一覧）を非公開リポジトリに書き出します。
 2. 同期が終わると、GitHub Actions の「deploy-worker」が Worker（`worker/`、[Void](https://void.cloud/) フレームワーク）をビルドし、索引を組み込んで `void deploy` で Cloudflare にデプロイします。`worker/` や `data/mix/` を push したときと、手動実行でも動きます。
 3. リンクを開くと、選んだ曲で `watch_videos` を呼んで一時リスト（`TLGG…`）を作り、`music.youtube.com` へ HTTP 302 でリダイレクトします。
-4. Worker は Cloudflare Access で保護し、自分の Cloudflare アカウントでログインしたときだけ使えます。Worker 側でも、Access で認証されていないリクエストは拒否します。
-5. 「追加の提案」で選んだ決定は、Void が用意する D1 データベース（`worker/db/schema.ts`）に保存されます。初回のデプロイで自動的に作られます。
+4. 画面は React（Void の pages、[shadcn/ui](https://ui.shadcn.com/) ＋ Tailwind CSS）で、端末のダークモードに合わせます。
+5. Worker は Cloudflare Access で保護し、`ALLOWED_EMAILS` のアドレスでログインしたときだけ使えます。Worker 側でも、Access で認証されていないリクエストと、ほかのアドレスは拒否します。
+6. 「追加の提案」で選んだ決定は、Void が用意する D1 データベース（`worker/db/schema.ts`）に保存されます。毎日の同期は、GitHub の OIDC トークンを付けて Worker の同期用 API（`/api/sync/…`）から読みます。
 
 ### セットアップ
 
-画面の名前は変わることがあります。見つからないときは、Cloudflare のドキュメント（API トークン、Cloudflare Access）を参照してください。
-
-**1. デプロイ用の API トークン（GitHub Actions から `void deploy`）**
-1. Cloudflare ダッシュボード → My Profile → API Tokens → Create Token → Custom token で、次の権限のトークンを作ります。
-   - Account → **Workers Scripts: Edit**（Workers Admin 相当。初回に Worker を作るため）
-   - Account → **D1: Edit**（決定の保存先を作り、マイグレーションを適用するため）
-   - Account → **Account Settings: Read**（アカウントと workers.dev のサブドメインを調べるため）
-   - Account Resources は自分のアカウントだけにします。有効期限は任意です（期限付きにしたら、切れる前に作り直して Secret を更新）。
-2. 非公開リポジトリの Settings → Secrets and variables → Actions に登録します。
-
-| 種類 | 名前 | 値 |
-|---|---|---|
-| Secret | `CLOUDFLARE_API_TOKEN` | 上で作ったトークン |
-| Secret | `CLOUDFLARE_ACCOUNT_ID` | アカウント ID（トークンが複数のアカウントを使えるときだけ必須） |
-| Variable | `CLOUDFLARE_WORKERS_SUBDOMAIN` | workers.dev のサブドメイン（例 `my-team`）。デプロイが「readiness URL がない」と止まるときだけ |
-
-3. Actions →「deploy-worker」→「Run workflow」で初回のデプロイをします。Worker `yt-music-playlist-mix` と D1 データベースが作られ、その情報が `worker/void.lock.json` に書かれて自動で commit されます（**このファイルは消さないでください**。消すと次のデプロイで別のデータベースが作られます）。
-   - 2.（Access）を先に済ませている場合、デプロイ後の起動確認に、3.のサービストークン（`CF_ACCESS_CLIENT_ID` / `CF_ACCESS_CLIENT_SECRET`）を使います。初回は Access の設定前でも構いません。
-4. 以降は、毎日の同期のあとに自動でデプロイされます。
-
-**2. ログイン（Cloudflare Access）**
-1. Workers & Pages → `yt-music-playlist-mix` → Settings → Domains & Routes で workers.dev の **Access** を有効にします（Protect this Worker behind Access）。
-2. 範囲は **All traffic**（workers.dev の URL もプレビュー用の URL も、すべてログインが必要になります）、ポリシーは **Cloudflare account**（このアカウントのメンバーだけ）を選び、適用します。
-3. ログイン方法は Cloudflare アカウントです。2026年6月以降に作った Zero Trust の組織では、最初から使えます。それより前に作った組織では、Zero Trust → Integrations → Identity providers で「Cloudflare」を追加してください。
-4. セッションの有効期間は長め（例：1か月）にすると、毎回ログインせずに済みます。
-5. スマホで `https://yt-music-playlist-mix.<あなたのサブドメイン>.workers.dev/` を開き、Cloudflare アカウントでログインしてから、ホーム画面に追加します。
-
-**3. 追加の提案の決定を、毎日の同期に渡す**
-
-毎日の同期（GitHub Actions）が D1 に保存された決定を読めるように、次を設定します。
-1. **サービストークン:** Zero Trust → Access controls → Service credentials → Service Tokens で、サービストークンを作ります（名前は例えば `yt-playlist-sync`）。期間（Service Token Duration）は **Non-expiring（無期限）** を選べます。期限付きにした場合は、切れる前に Cloudflare 側で延長してください。表示される Client ID と Client Secret を控えます（Secret は作ったときにしか表示されません）。漏れたときは、その場で失効させるか Secret を作り直します。このトークンで使えるのは同期用 API（とデプロイ後の起動確認）だけで、画面や「追加」「却下」の送信には使えません。
-2. **Access のポリシーを追加:** Worker の Access の設定（アプリケーション）を開き、ポリシーを1つ追加します。**Action は Service Auth**、Include に **Service Token** でさっきのトークンを選びます。ふだんのログイン用のポリシーはそのまま残します。
-3. **Worker のシークレット:** Workers & Pages → `yt-music-playlist-mix` → Settings → Variables and Secrets に、`SYNC_CLIENT_ID` としてサービストークンの **Client ID** を登録します（種類は Secret にしてください。`void deploy` はダッシュボードのシークレットを消しません。手元からなら `cd worker && npx void secret put SYNC_CLIENT_ID`）。Worker は、Access が通したリクエストのうち、このトークンで来たものだけを同期用 API に通します。ログインした人のブラウザからは同期用 API を使えません。
-4. **GitHub の Secrets（非公開リポジトリ）:** 次の3つを登録します。
-
-| 名前 | 値 |
-|---|---|
-| `MIX_WORKER_URL` | Worker の URL（例 `https://yt-music-playlist-mix.<サブドメイン>.workers.dev`） |
-| `CF_ACCESS_CLIENT_ID` | サービストークンの Client ID |
-| `CF_ACCESS_CLIENT_SECRET` | サービストークンの Client Secret |
-
-設定しなくても同期は動きます（その場合、画面で選んだ決定は反映されず、レポートにも警告は出ません）。設定したのに読めないときは、同期のレポートに「追加の提案の決定を Worker から読めませんでした」と出ます。
-
-**4. （任意）シークレット**
-同じ画面（または `npx void secret put`）で、必要なら次を**シークレット**として追加します。
-| 名前 | 値 |
-|---|---|
-| `ALLOWED_EMAILS` | 使うアカウントのメールアドレス（複数ならカンマ区切り）。Access のポリシーに加えて、Worker 側でも本人か確かめます |
+「セットアップ」の 3.・4. で済んでいます。デプロイのたびに「deploy-worker」が次を自動で行います（`worker/scripts/cloudflare.mjs`）。
+- `void deploy`：Worker `yt-music-playlist-mix` と D1 データベースを作り（初回）、マイグレーションを適用してデプロイ。作ったものの ID は `worker/void.lock.json` に書かれ、自動で commit されます（**このファイルは消さないでください**。消すと次のデプロイで別のデータベースが作られます）
+- Access：ログイン用（Worker 全体、`ALLOWED_EMAILS` のアドレスだけ、セッション30日）と、同期用 API の素通し（`/api/sync/`。Worker が OIDC で確かめる）。`ALLOWED_EMAILS` を変えたら、「deploy-worker」を手動で実行すると反映されます
+- Worker のシークレット：`ALLOWED_EMAILS`、`ALLOWED_REPOSITORY`・`ALLOWED_REPOSITORY_ID`（同期用 API を呼べるリポジトリ。この非公開リポジトリ）
+- デプロイ後の起動確認：Access の内側なので、このデプロイの間だけ有効なサービストークンを作って使い、終わったら消します
+- Worker の URL を `worker/deployment.json` に書いて commit（毎日の同期が読む。別の URL を使うときは Variable `MIX_WORKER_URL`）
 
 **以前の Worker（`yt-music-mix`、Workers Builds で自動ビルド）から移るとき**
-1. 上の 1.〜3. で新しい Worker を用意し、`MIX_WORKER_URL` を新しい URL に変えます。古い Worker に残っていた「追加」「却下」で未反映のものは、先に一度同期を走らせて反映しておくと確実です（反映済みの決定は `data/decisions.yaml` に残っているので、新しい Worker に移さなくても、却下した曲が再び提案されることはありません）。
-2. 古い Worker の Settings → Build で Git リポジトリとの接続を外し、Worker（`yt-music-mix`）を削除します。古い Access のアプリケーションも不要になります（サービストークンは新しい方で使い回せます）。
+1. 「セットアップ」の 3.・4. を済ませ、Actions →「deploy-worker」→「Run workflow」で新しい Worker を作ります。
+2. 古い Worker に残っていた「追加」「却下」で未反映のものは、先に一度同期を走らせて反映しておくと確実です（反映済みの決定は `data/decisions.yaml` に残っているので、却下した曲が再び提案されることはありません）。
+3. 古い Worker の Settings → Build で Git リポジトリとの接続を外し、Worker（`yt-music-mix`）と、その Access のアプリケーション、同期用に作ったサービストークンを削除します。
+4. GitHub の Secrets の `MIX_WORKER_URL`・`CF_ACCESS_CLIENT_ID`・`CF_ACCESS_CLIENT_SECRET` は不要になったので削除します。
 
 **注意**
 - **ログイン後のアプリ起動:** ログイン画面を経由した直後は、YouTube Music アプリではなくブラウザで開くことがあります。2回目以降（ログイン済み）は、そのままアプリが開きます。ブラウザで開いてしまう場合は `?app=intent` を付けてください。
@@ -227,7 +205,7 @@ git config core.hooksPath .githooks   # 以後、config.yaml をコミットす�
 - **非公式の仕組み:** `watch_videos` は YouTube の公式APIではないので、仕様が変わると動かなくなる可能性があります。一時リストを作れなかったときは、`watch_videos` の URL を直接開きます（YouTube のアプリかブラウザで再生されます）。
 - **再生できない曲:** YouTube Music で再生できない動画は、リストの中でグレー表示になるか、飛ばされます。
 - **索引の反映:** 毎日の同期のあと、「deploy-worker」が終わる（数分）と新しい曲が選ばれるようになります。メニューに索引の日時が出ます。
-- **手元での確認:** Node.js 24.22 以上で `cd worker && npm ci && npm test`。`npm run dev` で手元のサーバーが立ちます（Access がないので、画面はすべて 403 になります）。決定の保存先の形（`worker/db/schema.ts`）を変えたら `npm run db:generate` でマイグレーションを作って commit します。
+- **手元での確認:** Node.js 24.22 以上で `cd worker && npm ci && npm test && npm run typecheck`。`npm run dev` で手元のサーバーが立ちます（Access がないので、画面はすべて 403 になります）。決定の保存先の形（`worker/db/schema.ts`）を変えたら `npm run db:generate` でマイグレーションを作って commit します。
 
 ## バックアップと復元
 `data/playlists/*.yaml` の各曲には `status` が付きます。
@@ -282,14 +260,14 @@ Google Cloud の OAuth 同意画面を「本番環境」に公開できる場合
 - **外部の人に入れさせない:** 概要欄の @ハンドル/チャンネルIDで自動追加するのは、**監視しているチャンネルの動画**が**今の @ハンドル**（またはチャンネルID）を書いている場合だけです。検索で見つけた監視外のチャンネルの動画や、過去の @ハンドルだけで一致した動画は、自動では入れず「未仕分け」と追加の提案で確認します。
 - **追加の提案の決定:** Worker は「今の提案にある曲と提案先」だけを受け付け、同期側でも、その曲がその提案先の確認候補かを確かめてから追加します。どちらかの記録が改ざんされても、提案になかった曲は入りません。
 - **YouTube の認証:** Apps Script は、GitHub の公開鍵で OIDC トークンの署名を確かめ、発行元・宛先・期限・使い回し・リポジトリ（とID）・main ブランチ・ワークフロー（`sync.yml` と `tools.yml`）・GitHub のランナーかを照合してから、YouTube のトークンを返します。
-- **Worker の認証:** Cloudflare Access を通ったリクエストだけを受け付けます。画面と「追加」「却下」の送信はログインした人だけ、同期用 API は同期用のサービストークン（`SYNC_CLIENT_ID`）だけが使えます。合言葉のような独自の鍵は使いません。
+- **Worker の認証:** 画面と「追加」「却下」の送信は、Cloudflare Access でログインした `ALLOWED_EMAILS` の人だけが使えます。同期用 API は Apps Script と同じく GitHub の OIDC トークンで確かめ、この非公開リポジトリ（とID）の main ブランチの `sync.yml` からの呼び出しだけを受け付けます（使い回しは D1 に記録して拒否）。合言葉のような独自の鍵や、保存しておくサービストークンは使いません。
 - **依存の固定:** GitHub Actions はコミットの SHA で、Python のパッケージはバージョンとハッシュで固定しています（`requirements.in` を変えたら `pip-compile` で `requirements.txt` を作り直す）。Worker の npm パッケージは `package-lock.json` で固定しています。Actions の権限はジョブごとに最小にしています。
 
 ### 設定しておくこと（非公開リポジトリ・各サービス）
 1. **二段階認証:** Google（YouTube のアカウント）、GitHub、Cloudflare のすべてで有効にします。どれか1つでも乗っ取られると、ここにある対策はすべて迂回されます。
 2. **main ブランチの保護:** 非公開リポジトリの Settings → Rules → Rulesets → New branch ruleset で、対象を `main` にし、**Block force pushes** と **Restrict deletions** を有効にします。バックアップ（`data/`）の履歴を消されないようにするためです。プルリクエストの必須化はしません（同期が直接 push するため）。
-3. **秘密の扱い:** Apps Script は、GitHub の OIDC トークン（その実行専用・数分で失効・使い回し不可）を確かめてからトークンを返すので、保存しておく秘密はありません。守るべきなのは、**非公開リポジトリの main ブランチと、`.github/workflows/sync.yml`・`tools.yml` の中身**です（ここを書き換えられると、YouTube のトークンを受け取るジョブを作れてしまう）。共同編集者を増やさず、ワークフローの変更は内容を確かめてから取り込んでください。Apps Script のプロジェクトも、自分以外を編集者にしないでください。サービストークンが漏れた疑いがあれば、Zero Trust で失効させて作り直します（このトークンでは決定の読み出しと反映結果の送信しかできません）。
-4. **Cloudflare の GitHub 連携:** GitHub の Settings → Applications → Installed GitHub Apps → Cloudflare Workers and Pages → Repository access を **Only select repositories** にして、非公開リポジトリだけを選びます。
+3. **秘密の扱い:** Apps Script は、GitHub の OIDC トークン（その実行専用・数分で失効・使い回し不可）を確かめてからトークンを返すので、保存しておく秘密はありません。守るべきなのは、**非公開リポジトリの main ブランチと、`.github/workflows/sync.yml`・`tools.yml` の中身**です（ここを書き換えられると、YouTube のトークンを受け取るジョブを作れてしまう）。共同編集者を増やさず、ワークフローの変更は内容を確かめてから取り込んでください。Apps Script のプロジェクトも、自分以外を編集者にしないでください。保存してある秘密は Cloudflare の API トークン（`CLOUDFLARE_API_TOKEN`）だけで、使うのはデプロイのジョブだけです。漏れた疑いがあれば、Cloudflare の My Profile → API Tokens で無効にして作り直します。
+4. **Cloudflare の GitHub 連携:** 使いません（デプロイは GitHub Actions から）。以前の方式で入れた「Cloudflare Workers and Pages」の GitHub App は、GitHub の Settings → Applications → Installed GitHub Apps から外して構いません。
 5. **依存の更新:** `.github/dependabot.yml` により、Actions・Python・Worker の依存の更新が月1回プルリクエストで届きます。中身（変更履歴）を確認してからマージしてください。
 
 ## 開発
@@ -298,6 +276,7 @@ python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt && pip install pytest
 pytest -q                     # 偽APIを使ったテスト
 node --test gas/test/*.test.mjs   # Apps Script の OIDC 検証のテスト
+(cd worker && npm ci && npm test && npm run typecheck)   # ミックスAPI（Node.js 24.22 以上）
 python -m ytpl.check          # config.yaml の整合性チェック（--fix で整形も）
 python -m ytpl.sync --dry-run # 手元で試す（自前の OAuth クライアントの環境変数が必要。Apps Script の方式では Actions の dry_run を使う）
 ```

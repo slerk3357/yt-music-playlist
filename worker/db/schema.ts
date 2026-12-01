@@ -1,5 +1,5 @@
 // D1 のテーブル定義（Drizzle）。変えたら `npm run db:generate` で db/migrations/ に SQL を作ってコミットする。
-import { primaryKey, sqliteTable, text } from 'void/schema-d1';
+import { integer, primaryKey, sqliteTable, text } from 'void/schema-d1';
 
 /** 追加の提案に対する決定（src/decisions.js の記録と同じ項目）。 */
 export const decisions = sqliteTable(
@@ -19,3 +19,9 @@ export const decisions = sqliteTable(
   },
   (t) => [primaryKey({ columns: [t.target, t.video] })],
 );
+
+/** 毎日の同期が使った GitHub の OIDC トークンの jti（同じトークンの使い回しを拒むため。期限が過ぎたら消す）。 */
+export const oidcTokens = sqliteTable('oidc_tokens', {
+  jti: text('jti').primaryKey(),
+  expiresAt: integer('expires_at').notNull(), // Unix 時刻（秒）
+});

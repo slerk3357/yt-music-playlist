@@ -1,0 +1,176 @@
+// 画面（pages/ の React コンポーネント）に渡すデータを作る。ページの loader（*.server.ts）から使う。
+// React に依存しない普通の関数なので、node --test でそのまま確かめられる。
+import { ADD_ACTIONS, isFixed, stateLabel } from "./decisions.js";
+import { MAX_VIDEOS } from "./mix.js";
+
+// 同期が書き出すデータ（data/mix/suggestions.json・review.json・index.json）の形
+export type SugItem = { id: string; title?: string; channel?: string; published_at?: string; reason?: string; in?: string[] };
+export type SugGroup = { name: string; id: string | null; items: SugItem[] };
+export type HandGroup = { name: string; id: string; items: { id: string; title?: string; channel?: string }[] };
+export type Suggestions = {
+  version: number; generated_at: string | null; groups: SugGroup[]; hand: HandGroup[];
+  misc: { id: string; name: string } | null;
+};
+export type ReviewItem = { kind: string; id: string; name?: string; note?: string; section?: string };
+export type Review = { version: number; generated_at: string | null; items: ReviewItem[] };
+export type MixIndex = {
+  generated_at?: string | null;
+  playlists?: { id: string; name: string; videos?: string[] }[];
+  top_favorites?: { name: string; playlists: string[] }[];
+};
+export type DecisionRecord = { target: string; video: string; action: string; applied_at?: string | null; [k: string]: unknown };
+export type Decisions = Map<string, DecisionRecord>;
+
+export const EMPTY_SUGGESTIONS: Suggestions = { version: 1, generated_at: null, groups: [], hand: [], misc: null };
+export const EMPTY_REVIEW: Review = { version: 1, generated_at: null, items: [] };
+
+/** 提案先の再生リストID -> {group, n, items: Map(動画ID -> 提案)} */
+export function suggestionIndex(sug: Suggestions) {
+  const m = new Map<string, { group: SugGroup; n: number; items: Map<string, SugItem> }>();
+  (sug.groups || []).forEach((g, n) => {
+    if (g.id) m.set(g.id, { group: g, n, items: new Map(g.items.map((it) => [it.id, it])) });
+  });
+  return m;
+}
+
+export function decisionMap(records: DecisionRecord[] | null | undefined): Decisions {
+  const m: Decisions = new Map();
+  for (const r of records || []) m.set(`${r.target}:${r.video}`, r);
+  return m;
+}
+
+/** まだ決めていない提案（取り消したものも含む）。 */
+export function undecided(g: SugGroup, decisions: Decisions | null): SugItem[] {
+  if (!decisions || !g.id) return g.items;
+  return g.items.filter((it) => {
+    const r = decisions.get(`${g.id}:${it.id}`);
+    return !r || r.action === "none" || (ADD_ACTIONS.includes(r.action) && r.applied_at && !isFixed(r));
+  });
+}
+
+/** 決定の保存先（D1）から決定を読む。使えなければ null。 */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export async function readDecisions(c: any): Promise<Decisions | null> {
+  const log = c.get("decisions");
+  if (!log) return null;
+  try {
+    return decisionMap(await log.list());
+  } catch {
+    return null;
+  }
+}
+
+/** n 曲を 50 曲ずつに分けたときの区切り [{p, from, to}] */
+export function chunks(n: number) {
+  return Array.from({ length: Math.ceil(n / MAX_VIDEOS) }, (_, p) => ({
+    p, from: p * MAX_VIDEOS + 1, to: Math.min(n, (p + 1) * MAX_VIDEOS),
+  }));
+}
+
+const count = (groups: { items: unknown[] }[] | undefined) => (groups || []).reduce((n, g) => n + g.items.length, 0);
+
+/** メニュー */
+export function menuView({ index, sug, review }: { index: MixIndex; sug: Suggestions; review: Review }) {
+  return {
+    generatedAt: index.generated_at || null,
+    playlists: (index.playlists || []).length,
+    videos: (index.playlists || []).reduce((s, p) => s + (p.videos || []).length, 0),
+    tops: (index.top_favorites || []).map((g) => ({
+      name: g.name, href: `/top/${encodeURIComponent(g.name)}`, playlists: g.playlists.length,
+    })),
+    counts: { suggestions: count(sug.groups), hand: count(sug.hand), review: (review.items || []).length },
+  };
+}
+
+/** 追加の提案。decisions は decisionMap（D1 が使えなければ null） */
+export function suggestionsView(sug: Suggestions, decisions: Decisions | null) {
+  const groups = sug.groups || [];
+  // 同じ曲が複数の再生リストに提案されている場合に、ほかの提案先も表示する
+  const targetsOf = new Map<string, string[]>();
+  for (const g of groups) for (const it of g.items) targetsOf.set(it.id, [...(targetsOf.get(it.id) || []), g.name]);
+  const misc = sug.misc && sug.misc.id ? { id: sug.misc.id, name: sug.misc.name } : null;
+  return {
+    generatedAt: sug.generated_at || null,
+    total: count(groups),
+    canDecide: !!decisions,
+    misc,
+    groups: groups.map((g, n) => ({
+      n,
+      id: g.id || null,
+      name: g.name,
+      playlistUrl: g.id ? `https://www.youtube.com/playlist?list=${encodeURIComponent(g.id)}` : null,
+      opens: chunks(undecided(g, decisions).length).map(({ p, from, to }) => ({
+        from, to, youtube: `/suggestions/${n}?p=${p}`, music: `/suggestions/${n}?p=${p}&to=music`,
+      })),
+      items: g.items.map((it) => {
+        const rec = decisions && g.id ? decisions.get(`${g.id}:${it.id}`) : null;
+        return {
+          id: it.id,
+          title: it.title || it.id,
+          channel: it.channel || "",
+          date: it.published_at ? String(it.published_at).slice(0, 10) : "",
+          reason: it.reason || "",
+          in: it.in || [],
+          others: (targetsOf.get(it.id) || []).filter((x) => x !== g.name),
+          action: rec?.action || "",
+          fixed: isFixed(rec),
+          label: stateLabel(rec),
+          canDecide: !!(g.id && decisions),
+          // 「その他の曲に追加」：その他の曲の再生リストがあり、提案先がその他の曲ではなく、まだ入っていない曲だけ
+          canMisc: !!(misc && g.id !== misc.id && !(it.in || []).includes(misc.name)),
+        };
+      }),
+    })),
+  };
+}
+
+/** 手で追加してほしい曲 */
+export function handView(sug: Suggestions) {
+  const groups = sug.hand || [];
+  return {
+    generatedAt: sug.generated_at || null,
+    total: count(groups),
+    groups: groups.map((g, n) => ({
+      n,
+      name: g.name,
+      playlistUrl: `https://www.youtube.com/playlist?list=${encodeURIComponent(g.id)}`,
+      opens: chunks(g.items.length).map(({ p, from, to }) => ({
+        from, to, youtube: `/hand/${n}?p=${p}`, intent: `/hand/${n}?p=${p}&app=intent`,
+      })),
+      items: g.items.map((it) => ({ id: it.id, title: it.title || it.id, channel: it.channel || "" })),
+    })),
+  };
+}
+
+export const REVIEW_KINDS = {
+  channel: {
+    title: "チャンネル（ignore_channels）",
+    about: "管理している再生リストに動画が入っていたものの、監視対象（3分類）にも ignore_channels にも書かれていなかったチャンネルです。"
+      + "自動で ignore_channels（監視しない）に入れてあります。",
+    todo: "監視したいなら、config.yaml の top_favorites・favorites・occasional のどれか（同じ人の channels に足す など）に移します。"
+      + "監視しないままでよければ、ignore_channels のその行の「# 要確認…」のコメントを消します。",
+    link: (id: string) => `https://www.youtube.com/channel/${encodeURIComponent(id)}`,
+  },
+  playlist: {
+    title: "再生リスト（ignore_playlists）",
+    about: "YouTube にあったものの、config.yaml のどこにも書かれていなかった再生リストです。自動で ignore_playlists（管理外）に入れてあります。",
+    todo: "管理したいなら、config.yaml の正しい場所（3分類の playlist・specials・songs など）に移します。"
+      + "管理外のままでよければ、ignore_playlists のその行の「# 要確認…」のコメントを消します。",
+    link: (id: string) => `https://www.youtube.com/playlist?list=${encodeURIComponent(id)}`,
+  },
+};
+
+/** 要確認（config.yaml で「# 要確認」が付いている項目） */
+export function reviewView(review: Review) {
+  const items = review.items || [];
+  return {
+    generatedAt: review.generated_at || null,
+    total: items.length,
+    sections: Object.entries(REVIEW_KINDS).map(([kind, k]) => ({
+      kind, title: k.title, about: k.about, todo: k.todo,
+      items: items.filter((it) => it.kind === kind).map((it) => ({
+        id: it.id, name: it.name || it.id, note: it.note || "", url: k.link(it.id),
+      })),
+    })).filter((s) => s.items.length),
+  };
+}

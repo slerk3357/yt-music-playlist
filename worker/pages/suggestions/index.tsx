@@ -1,0 +1,193 @@
+// 追加の提案：曲ごとに再生して確かめ、追加・その他の曲に追加・却下を選ぶ（/api/decide に送る）
+import { Check, ExternalLink, ListPlus, Undo2, X } from 'lucide-react';
+import { useState } from 'react';
+import { Alert, AlertDescription, AlertTitle } from '../../src/components/ui/alert';
+import { Badge } from '../../src/components/ui/badge';
+import { Button } from '../../src/components/ui/button';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../../src/components/ui/card';
+import { Switch } from '../../src/components/ui/switch';
+import { PageHeader, asOf } from '../../src/components/page-header';
+import { VideoThumb } from '../../src/components/video-thumb';
+import type { Props } from './index.server';
+
+type Group = Props['groups'][number];
+type Item = Group['items'][number];
+type State = { action: string; label: string; fixed: boolean; busy?: boolean; error?: string };
+
+const decided = (s: State) => !!s.action && s.action !== 'none';
+
+async function send(target: string, video: string, action: string) {
+  const res = await fetch('/api/decide', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    credentials: 'same-origin',
+    body: JSON.stringify({ target, video, action }),
+  });
+  const r = (await res.json().catch(() => ({}))) as { error?: string; record?: { action: string } | null; label?: string };
+  if (!res.ok) throw new Error(r.error || String(res.status));
+  return { record: r.record ?? null, label: r.label ?? '' };
+}
+
+function ItemRow({ g, it, misc, state, onChange, hidden }: {
+  g: Group; it: Item; misc: Props['misc']; state: State; onChange: (s: State) => void; hidden: boolean;
+}) {
+  if (hidden) return null;
+  const decide = async (action: string) => {
+    onChange({ ...state, busy: true, error: undefined });
+    try {
+      const r = await send(g.id!, it.id, action);
+      onChange({ action: r.record?.action ?? 'none', label: r.label, fixed: state.fixed });
+    } catch (e) {
+      onChange({ ...state, busy: false, error: `送信できませんでした: ${(e as Error).message}` });
+    }
+  };
+  const off = state.fixed || state.busy;
+  return (
+    <li className={`flex flex-col gap-3 py-4 sm:flex-row ${decided(state) ? 'opacity-60' : ''}`}>
+      <VideoThumb id={it.id} title={it.title} />
+      <div className="min-w-0 flex-1 space-y-1.5">
+        <a href={`https://youtu.be/${encodeURIComponent(it.id)}`} className="line-clamp-2 font-medium hover:underline">
+          {it.title}
+        </a>
+        <p className="text-muted-foreground text-xs">
+          {it.channel}
+          {it.date ? `・${it.date}` : ''}
+        </p>
+        <div className="flex flex-wrap gap-1">
+          <Badge variant="secondary">{it.reason}</Badge>
+          {it.in.length > 0 && <Badge variant="outline">今入っている: {it.in.join('、')}</Badge>}
+          {it.others.length > 0 && <Badge variant="outline">ほかの提案先: {it.others.join('、')}</Badge>}
+        </div>
+        {it.canDecide && (
+          <div className="flex flex-wrap items-center gap-2 pt-1">
+            <Button size="sm" disabled={off || state.action === 'add'} onClick={() => decide('add')}>
+              <Check />「{g.name}」に追加
+            </Button>
+            {it.canMisc && misc && (
+              <Button size="sm" variant="secondary" disabled={off || state.action === 'misc'} onClick={() => decide('misc')}>
+                <ListPlus />「{misc.name}」に追加
+              </Button>
+            )}
+            <Button size="sm" variant="outline" disabled={off || state.action === 'reject'} onClick={() => decide('reject')}>
+              <X />却下
+            </Button>
+            {decided(state) && !state.fixed && (
+              <Button size="sm" variant="ghost" disabled={state.busy} onClick={() => decide('none')}>
+                <Undo2 />取り消し
+              </Button>
+            )}
+            <span className={`text-xs ${state.error ? 'text-destructive' : 'text-muted-foreground'}`}>
+              {state.busy ? '送信中…' : state.error || state.label}
+            </span>
+          </div>
+        )}
+      </div>
+    </li>
+  );
+}
+
+function GroupCard({ g, misc, hide }: { g: Group; misc: Props['misc']; hide: boolean }) {
+  const [states, setStates] = useState<Record<string, State>>(() =>
+    Object.fromEntries(g.items.map((it) => [it.id, { action: it.action, label: it.label, fixed: it.fixed }])),
+  );
+  const left = g.items.filter((it) => !decided(states[it.id])).length;
+  return (
+    <Card id={`g${g.n}`} className="scroll-mt-16">
+      <CardHeader>
+        <CardTitle className="flex flex-wrap items-center gap-2">
+          提案先: {g.name}
+          <Badge variant={left ? 'default' : 'secondary'}>未決定 {left} / {g.items.length} 曲</Badge>
+        </CardTitle>
+        <CardDescription className="flex flex-wrap gap-2 pt-1">
+          {g.playlistUrl ? (
+            <a href={g.playlistUrl} className="inline-flex items-center gap-1 underline-offset-4 hover:underline">
+              提案先を YouTube で開く <ExternalLink className="size-3" />
+            </a>
+          ) : (
+            <span>提案先の再生リストが見つからないため、ここでは決められません</span>
+          )}
+        </CardDescription>
+        {g.opens.length > 0 && (
+          <div className="flex flex-wrap gap-2 pt-2">
+            {g.opens.map((o) => {
+              const range = g.opens.length > 1 ? `（${o.from}〜${o.to}曲目）` : '';
+              return (
+                <span key={o.youtube} className="flex flex-wrap gap-2">
+                  <Button asChild size="sm" variant="outline">
+                    <a href={o.youtube}>まとめて YouTube で開く{range}</a>
+                  </Button>
+                  <Button asChild size="sm" variant="outline">
+                    <a href={o.music}>YouTube Music で開く{range}</a>
+                  </Button>
+                </span>
+              );
+            })}
+          </div>
+        )}
+      </CardHeader>
+      <CardContent>
+        <ul className="divide-y">
+          {g.items.map((it) => (
+            <ItemRow
+              key={it.id}
+              g={g}
+              it={it}
+              misc={misc}
+              state={states[it.id]}
+              hidden={hide && decided(states[it.id]) && !states[it.id].busy}
+              onChange={(s) => setStates((prev) => ({ ...prev, [it.id]: s }))}
+            />
+          ))}
+        </ul>
+      </CardContent>
+    </Card>
+  );
+}
+
+export default function Suggestions({ generatedAt, total, canDecide, misc, groups }: Props) {
+  const [hide, setHide] = useState(true);
+  return (
+    <>
+      <PageHeader title="追加の提案">
+        {total} 件（{asOf(generatedAt)}）。提案は提案先の再生リストごとに分かれています。
+      </PageHeader>
+      {canDecide ? (
+        <Alert className="mb-4">
+          <AlertDescription>
+            <p>
+              ▶ で再生して確かめ、<b>追加</b>・<b>その他の曲に追加</b>・<b>却下</b>のどれかを選びます。追加にした曲は<b>次回の同期</b>（毎朝）で再生リストに入ります。
+              「その他の曲に追加」にした曲は「その他の曲」に入り、その提案先にはもう提案しません。却下した曲も、その提案先にはもう提案しません。
+            </p>
+            <p>反映前の追加と却下は「取り消し」で戻せます（反映済みの追加は、このシステムでは消せません）。</p>
+          </AlertDescription>
+        </Alert>
+      ) : (
+        <Alert variant="destructive" className="mb-4">
+          <AlertTitle>決定の保存先（D1）が使えないため、追加・却下は選べません</AlertTitle>
+          <AlertDescription>Worker のデプロイ（void deploy）でデータベースが作られているかを確認してください。</AlertDescription>
+        </Alert>
+      )}
+      <div className="mb-4 flex flex-wrap items-center gap-2">
+        <label className="flex items-center gap-2 text-sm">
+          <Switch checked={hide} onCheckedChange={setHide} /> 決めた曲を隠す
+        </label>
+      </div>
+      {groups.length > 1 && (
+        <nav className="mb-6 flex flex-wrap gap-2">
+          {groups.map((g) => (
+            <Button key={g.n} asChild size="sm" variant="secondary">
+              <a href={`#g${g.n}`}>
+                {g.name}（{g.items.length}）
+              </a>
+            </Button>
+          ))}
+        </nav>
+      )}
+      <div className="space-y-6">
+        {groups.length ? groups.map((g) => <GroupCard key={g.n} g={g} misc={misc} hide={hide} />) : (
+          <p className="text-muted-foreground">提案はありません。</p>
+        )}
+      </div>
+    </>
+  );
+}

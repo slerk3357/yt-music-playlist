@@ -53,27 +53,49 @@ jobs:
       - run: npm ci
         if: steps.secrets.outputs.ok == 'true'
         working-directory: worker
-      - run: npm test
+      - run: npm test && npm run typecheck
         if: steps.secrets.outputs.ok == 'true'
         working-directory: worker
-      - name: void deploy
+      # Cloudflare 側の自動設定（worker/scripts/cloudflare.mjs）。保存しておく秘密は CLOUDFLARE_API_TOKEN だけ
+      - name: prepare (Cloudflare)
         if: steps.secrets.outputs.ok == 'true'
         working-directory: worker
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          CLOUDFLARE_WORKERS_SUBDOMAIN: ${{ vars.CLOUDFLARE_WORKERS_SUBDOMAIN }}
-          # Access で守られた Worker の起動確認（readiness）に使う。同期用と同じサービストークン
-          CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
-          CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
+          ALLOWED_EMAILS: ${{ vars.ALLOWED_EMAILS }}
+        # アカウント ID・workers.dev のサブドメイン・（Access 設定済みなら）起動確認用の一時サービストークンを、
+        # 次の手順の環境変数（CLOUDFLARE_ACCOUNT_ID など・CF_ACCESS_CLIENT_ID/SECRET）に入れる
+        run: node scripts/cloudflare.mjs prepare
+      - name: void deploy
+        if: steps.secrets.outputs.ok == 'true'
+        working-directory: worker
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: npx --no-install void deploy --platform cloudflare
-      - name: commit void.lock.json
+      - name: finish (Cloudflare)
+        if: steps.secrets.outputs.ok == 'true'
+        working-directory: worker
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          ALLOWED_EMAILS: ${{ vars.ALLOWED_EMAILS }}
+        # Access（ログイン・/api/sync/ の素通し）、Worker のシークレット（ALLOWED_EMAILS・ALLOWED_REPOSITORY(_ID)）、
+        # Worker の URL（worker/deployment.json）
+        run: node scripts/cloudflare.mjs finish
+      - name: cleanup (Cloudflare)
+        if: always() && steps.secrets.outputs.ok == 'true'
+        working-directory: worker
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          ALLOWED_EMAILS: ${{ vars.ALLOWED_EMAILS }}
+        run: node scripts/cloudflare.mjs cleanup
+      - name: commit void.lock.json / deployment.json
         if: steps.secrets.outputs.ok == 'true'
         run: |
-          if [ -n "$(git status --porcelain -- worker/void.lock.json)" ]; then
+          if [ -n "$(git status --porcelain -- worker/void.lock.json worker/deployment.json)" ]; then
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git add worker/void.lock.json
-            git commit -m "Worker のデプロイ状態（void.lock.json）を更新"
+            git add worker/void.lock.json worker/deployment.json
+            git commit -m "Worker のデプロイ状態（void.lock.json・deployment.json）を更新"
             git push
           fi

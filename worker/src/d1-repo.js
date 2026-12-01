@@ -1,6 +1,6 @@
 // 決定の保存先：D1（void/db）。src/decisions.js の DecisionLog に渡す repo。
-import { and, asc, db, eq } from 'void/db';
-import { decisions } from '../db/schema';
+import { and, asc, db, eq, lt } from 'void/db';
+import { decisions, oidcTokens } from '../db/schema';
 
 const FIELDS = [
   ['target', 'target'], ['video', 'video'], ['target_name', 'targetName'], ['title', 'title'], ['channel', 'channel'],
@@ -38,4 +38,15 @@ export function d1Repo() {
       return rows.map(toRecord);
     },
   };
+}
+
+/**
+ * OIDC トークンの jti を覚える。初めてなら true、使い回しなら false（src/oidc.js の remember）。
+ * 期限の過ぎたものは、ついでに消す。
+ */
+export async function d1RememberJti(jti, exp, now = Math.floor(Date.now() / 1000)) {
+  await db.delete(oidcTokens).where(lt(oidcTokens.expiresAt, now));
+  const rows = await db.insert(oidcTokens).values({ jti, expiresAt: exp })
+    .onConflictDoNothing().returning({ jti: oidcTokens.jti });
+  return rows.length > 0;
 }

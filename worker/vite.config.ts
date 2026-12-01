@@ -1,3 +1,5 @@
+import tailwindcss from '@tailwindcss/vite';
+import { voidReact } from '@void/react/plugin';
 import { voidPlugin } from 'void';
 import { defineConfig } from 'vite';
 import { embedData } from './embed-data.mjs';
@@ -6,5 +8,5 @@ import { embedData } from './embed-data.mjs';
 embedData();
 
 export default defineConfig({
-  plugins: [voidPlugin()],
+  plugins: [voidPlugin(), voidReact(), tailwindcss()],
 });

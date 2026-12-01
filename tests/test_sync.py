@@ -904,3 +904,42 @@ def test_premiere_is_rechecked_and_treated_as_new(tmp_path):
     assert "a9" in yt.pl["PLalice"]["items"]
     rep = (tmp_path / "reports/latest.md").read_text(encoding="utf-8")
     assert "終わった動画" in rep
+
+
+def test_remote_uses_github_oidc(tmp_path, monkeypatch):
+    """Worker の同期用 API は、呼ぶたびに GitHub の OIDC トークン（宛先は Worker のオリジン）を付ける。"""
+    import io
+    import json
+    from ytpl import decisions as dmod
+    p = tmp_path / "deployment.json"
+    p.write_text('{"url": "https://mix.example.workers.dev/"}', encoding="utf-8")
+    monkeypatch.delenv("MIX_WORKER_URL", raising=False)
+    assert dmod.worker_url(p) == "https://mix.example.workers.dev/"
+    monkeypatch.setenv("MIX_WORKER_URL", "https://other.example")
+    assert dmod.worker_url(p) == "https://other.example"
+    auds, seen = [], []
+
+    def token(aud):
+        auds.append(aud)
+        return f"tok{len(auds)}"
+
+    class Res(io.BytesIO):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    def urlopen(req, timeout):
+        seen.append((req.full_url, req.get_header("Authorization")))
+        return Res(json.dumps({"decisions": [], "acknowledged": 1}).encode())
+
+    monkeypatch.setattr(dmod.urllib.request, "urlopen", urlopen)
+    r = dmod.Remote("https://mix.example.workers.dev/", id_token=token)
+    assert r.fetch() == []
+    assert r.ack([{"target": "a"}]) == 1
+    assert auds == ["https://mix.example.workers.dev"] * 2
+    assert seen == [("https://mix.example.workers.dev/api/sync/decisions", "Bearer tok1"),
+                    ("https://mix.example.workers.dev/api/sync/ack", "Bearer tok2")]
+    monkeypatch.delenv("ACTIONS_ID_TOKEN_REQUEST_URL", raising=False)
+    assert dmod.Remote.from_env() is None          # GitHub Actions の外では使わない

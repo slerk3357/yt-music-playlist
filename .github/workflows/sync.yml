@@ -58,10 +58,9 @@ jobs:
           YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
           YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
           YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
-          # 追加の提案の決定（ミックスAPIの画面で選んだもの）を読む。なくても動く
-          MIX_WORKER_URL: ${{ secrets.MIX_WORKER_URL }}
-          CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
-          CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
+          # 追加の提案の決定（ミックスAPIの画面で選んだもの）を、GitHub の OIDC で Worker から読む。
+          # Worker の URL は deploy-worker が書く worker/deployment.json。別の URL を使うときだけ Variable で指定
+          MIX_WORKER_URL: ${{ vars.MIX_WORKER_URL }}
         run: >-
           python -m ytpl.sync
           ${{ github.event_name == 'push' && '--create-only' || '' }}

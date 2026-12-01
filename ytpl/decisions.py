@@ -3,13 +3,16 @@
 Worker（worker/）の D1 データベースに保存された決定を、毎日の同期の最初に読み、
 「追加」は再生リストに入れ、「却下」はその提案先に二度と提案しない。結果は Worker に返す（ack）。
 
+認証は GitHub Actions の OIDC トークン（その実行専用・数分で失効。宛先は Worker のオリジン）。
+Worker が GitHub の公開鍵で署名を確かめ、決めたリポジトリの main ブランチの sync.yml からの呼び出しだけを受け付ける。
+保存しておく秘密はない。
+
 Worker が使えないとき（設定していない・つながらない）は、手元の記録 data/decisions.yaml だけで動く。
 手元の記録は git に残るので、Worker 側のデータが消えても却下の記録は失われない。
 
-環境変数（GitHub の Secrets）
-  MIX_WORKER_URL          Worker の URL（例 https://yt-music-playlist-mix.<サブドメイン>.workers.dev）
-  CF_ACCESS_CLIENT_ID     Cloudflare Access のサービストークン（Cloudflare が発行・失効・更新を管理する）
-  CF_ACCESS_CLIENT_SECRET
+Worker の URL
+  worker/deployment.json の "url"（デプロイのワークフローが書いて commit する）。
+  環境変数 MIX_WORKER_URL があればそちらを使う。
 """
 from __future__ import annotations
 
@@ -30,27 +33,49 @@ class RemoteError(Exception):
     pass
 
 
-class Remote:
-    """Worker の同期用 API（/api/sync/…）。"""
+DEPLOYMENT_FILE = Path("worker/deployment.json")
 
-    def __init__(self, url: str, client_id: str, client_secret: str, timeout: float = 20):
+
+def worker_url(path: Path = DEPLOYMENT_FILE) -> str:
+    """Worker の URL。環境変数 MIX_WORKER_URL、なければデプロイのワークフローが書いた worker/deployment.json。"""
+    url = os.environ.get("MIX_WORKER_URL", "").strip()
+    if url:
+        return url
+    try:
+        return str((json.loads(path.read_text(encoding="utf-8")) or {}).get("url") or "").strip()
+    except (OSError, ValueError):
+        return ""
+
+
+class Remote:
+    """Worker の同期用 API（/api/sync/…）。呼ぶたびに GitHub の OIDC トークンを受け取って付ける。"""
+
+    def __init__(self, url: str, id_token=None, timeout: float = 20):
+        from urllib.parse import urlsplit
         self.url = url.rstrip("/")
-        self.client_id = client_id
-        self.client_secret = client_secret
+        parts = urlsplit(self.url)
+        self.audience = f"{parts.scheme}://{parts.netloc}"
+        if id_token is None:
+            from .api import github_oidc_token
+            id_token = github_oidc_token
+        self.id_token = id_token
         self.timeout = timeout
 
     @classmethod
     def from_env(cls) -> "Remote | None":
-        url = os.environ.get("MIX_WORKER_URL", "").strip()
-        cid = os.environ.get("CF_ACCESS_CLIENT_ID", "").strip()
-        secret = os.environ.get("CF_ACCESS_CLIENT_SECRET", "").strip()
-        if not (url and cid and secret):
+        url = worker_url()
+        # OIDC トークンは GitHub Actions の中（id-token: write）でだけ受け取れる
+        if not (url and os.environ.get("ACTIONS_ID_TOKEN_REQUEST_URL")):
             return None
-        return cls(url, cid, secret)
+        return cls(url)
 
     def _request(self, path: str, body: dict | None = None) -> dict:
+        try:
+            token = self.id_token(self.audience)
+        except Exception as e:  # noqa: BLE001  GitHub 側の失敗も、同期は止めずに警告にする
+            raise RemoteError(f"GitHub の OIDC トークンを受け取れませんでした: {e}") from e
         headers = {"Accept": "application/json", "User-Agent": "yt-music-playlist-sync",
-                   "CF-Access-Client-Id": self.client_id, "CF-Access-Client-Secret": self.client_secret}
+                   "Authorization": f"Bearer {token}"}
         data = None
         if body is not None:
             data = json.dumps(body, ensure_ascii=False).encode("utf-8")
@@ -68,7 +93,7 @@ class Remote:
             return json.loads(text)
         except json.JSONDecodeError as e:
             # Access のログイン画面（HTML）が返ってきた場合など
-            raise RemoteError("JSON ではない応答です（サービストークンと Access のポリシーを確認してください）") from e
+            raise RemoteError("JSON ではない応答です（Access の /api/sync/ の素通し設定を確認してください）") from e
 
     def fetch(self) -> list[dict]:
         return list(self._request("/api/sync/decisions").get("decisions") or [])

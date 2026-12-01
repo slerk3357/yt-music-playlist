@@ -1,8 +1,14 @@
-// Cloudflare Access による認証（src/middleware.js）。
+// 認証（src/middleware.js）。画面は Cloudflare Access、同期用 API は GitHub の OIDC。
 import { defineMiddleware } from 'void';
 import { env } from 'void/env';
+import { d1RememberJti } from '../src/d1-repo.js';
 import { accessMiddleware } from '../src/middleware.js';
 
 export default defineMiddleware(
-  accessMiddleware(() => ({ SYNC_CLIENT_ID: env.SYNC_CLIENT_ID, ALLOWED_EMAILS: env.ALLOWED_EMAILS })),
+  accessMiddleware(() => ({
+    ALLOWED_EMAILS: env.ALLOWED_EMAILS,
+    ALLOWED_REPOSITORY: env.ALLOWED_REPOSITORY,
+    ALLOWED_REPOSITORY_ID: env.ALLOWED_REPOSITORY_ID,
+    remember: d1RememberJti,
+  })),
 );
