@@ -11,9 +11,11 @@
 //   ALLOWED_EMAILS         （任意）さらに絞るメールアドレス（カンマ区切り。GitHub の Variable）。
 //                          ログインできるのは、もともとこの Cloudflare アカウントのメンバーだけ
 //   CF_ACCESS_CLIENT_ID    同期用のサービストークンの Client ID（GitHub の Secret。手で作ったもの）
+//   MIX_DOMAIN / MIX_WORKERS_DEV  独自ドメインと、workers.dev を閉じるか（GitHub の Variable。domain.mjs）
 //   GITHUB_REPOSITORY / GITHUB_REPOSITORY_ID  同期用 API を許すリポジトリ（GitHub Actions が自動で渡す）
 //   GITHUB_ENV / GITHUB_OUTPUT                 次の手順に値を渡す（GitHub Actions が自動で渡す）
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
+import { publicTargets } from "../domain.mjs";
 
 const API = "https://api.cloudflare.com/client/v4";
 const WORKER = workerName();
@@ -57,6 +59,14 @@ async function accountId() {
     fail(`API トークンで使えるアカウントが ${accounts.length} 個あります。Secret CLOUDFLARE_ACCOUNT_ID にアカウント ID を登録してください`);
   }
   return accounts[0].id;
+}
+
+function targets() {
+  try {
+    return publicTargets();
+  } catch (e) {
+    return fail(e.message);
+  }
 }
 
 async function subdomain(acc) {
@@ -140,6 +150,10 @@ async function prepare() {
   // void deploy に渡す（起動確認の URL を作るのに使う）
   setEnv("CLOUDFLARE_ACCOUNT_ID", acc);
   setEnv("CLOUDFLARE_WORKERS_SUBDOMAIN", await subdomain(acc));
+  // workers.dev を閉じるときは、独自ドメインで起動確認をする（Access の認証情報をそこへ送ってよいと Void に伝える）
+  const t = targets();
+  if (t.domain && !t.workersDev) setEnv("CF_ACCESS_READINESS_ORIGIN", `https://${t.domain}`);
+  if (t.domain) console.log(`独自ドメイン: ${t.domain}${t.workersDev ? "（workers.dev も使う）" : "（workers.dev は閉じる）"}`);
   await syncTokenId(acc);
 }
 
@@ -147,7 +161,9 @@ async function finish() {
   const acc = await accountId();
   const worker = await findWorker(acc);
   if (!worker) fail(`Worker「${WORKER}」が見つかりません`);
-  const host = `${WORKER}.${await subdomain(acc)}.workers.dev`;
+  // 同期が使う URL（OIDC の宛先にもなる）は、独自ドメインがあればそちら
+  const t = targets();
+  const host = t.domain || `${WORKER}.${await subdomain(acc)}.workers.dev`;
 
   checkInputs();
   const tokenId = await syncTokenId(acc);

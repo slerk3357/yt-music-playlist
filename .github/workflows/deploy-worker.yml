@@ -66,7 +66,9 @@ jobs:
           ALLOWED_EMAILS: ${{ vars.ALLOWED_EMAILS }}
           CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
           CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
-        # アカウント ID と workers.dev のサブドメインを、次の手順の環境変数に入れる
+          MIX_DOMAIN: ${{ vars.MIX_DOMAIN }}
+          MIX_WORKERS_DEV: ${{ vars.MIX_WORKERS_DEV }}
+        # アカウント ID と workers.dev のサブドメイン（と、workers.dev を閉じるなら起動確認の宛先）を、次の手順の環境変数に入れる
         run: node scripts/cloudflare.mjs prepare
       - name: void deploy
         if: steps.secrets.outputs.ok == 'true'
@@ -76,6 +78,9 @@ jobs:
           # Access の内側の Worker の起動確認（readiness）に使う。同期用と同じサービストークン
           CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
           CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
+          # 独自ドメイン（void.config.ts が読む。worker/domain.mjs）
+          MIX_DOMAIN: ${{ vars.MIX_DOMAIN }}
+          MIX_WORKERS_DEV: ${{ vars.MIX_WORKERS_DEV }}
         run: npx --no-install void deploy --platform cloudflare
       - name: finish (Cloudflare)
         if: steps.secrets.outputs.ok == 'true'
@@ -85,6 +90,8 @@ jobs:
           ALLOWED_EMAILS: ${{ vars.ALLOWED_EMAILS }}
           CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
           CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
+          MIX_DOMAIN: ${{ vars.MIX_DOMAIN }}
+          MIX_WORKERS_DEV: ${{ vars.MIX_WORKERS_DEV }}
         # Access（ログイン・同期用のサービストークン）、Worker のシークレット（ALLOWED_EMAILS・SYNC_CLIENT_ID・
         # ALLOWED_REPOSITORY(_ID)）、Worker の URL（worker/deployment.json）
         run: node scripts/cloudflare.mjs finish

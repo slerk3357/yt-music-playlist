@@ -18,7 +18,9 @@ globalThis.fetch = async (url, init = {}) => {
     return new Response(JSON.stringify({ success: true, result }), { status: 200 });
   };
   let m;
-  if (new URL(url).hostname.endsWith(".workers.dev")) {
+  if (new URL(url).hostname !== "api.cloudflare.com") {
+    st.calls.push(`PROBE ${url}`);
+    writeFileSync(file, JSON.stringify(st));
     // Access のログイン画面へのリダイレクト（保護されている Worker）
     return new Response(null, { status: 302, headers: { location: "https://team.cloudflareaccess.com/cdn-cgi/access/login/x" } });
   }

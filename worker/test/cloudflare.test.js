@@ -72,3 +72,35 @@ test("サービストークンが Zero Trust にないときは止める", () =>
   }
 });
 
+
+test("独自ドメイン（MIX_DOMAIN）：公開先・起動確認・同期が使う URL をそろえる", async (t) => {
+  const { publicTargets } = await import("../domain.mjs");
+  assert.deepEqual(publicTargets({}), { domain: null, workersDev: true, routes: [] });
+  assert.deepEqual(publicTargets({ MIX_DOMAIN: "https://Mix.Example.com/" }),
+    { domain: "mix.example.com", workersDev: true, routes: [{ pattern: "mix.example.com", custom_domain: true }] });
+  assert.equal(publicTargets({ MIX_DOMAIN: "mix.example.com", MIX_WORKERS_DEV: "false" }).workersDev, false);
+  assert.equal(publicTargets({ MIX_WORKERS_DEV: "false" }).workersDev, true);          // 独自ドメインがなければ閉じない
+  assert.throws(() => publicTargets({ MIX_DOMAIN: "mix.example.com/path" }), /MIX_DOMAIN/);
+  assert.throws(() => publicTargets({ MIX_DOMAIN: "x.me.workers.dev" }), /MIX_DOMAIN/);
+
+  const dir = mkdtempSync(join(tmpdir(), "cf-"));
+  const before = (() => { try { return readFileSync(DEPLOYMENT, "utf8"); } catch { return null; } })();
+  t.after(() => {
+    rmSync(dir, { recursive: true, force: true });
+    if (before === null) rmSync(DEPLOYMENT, { force: true }); else writeFileSync(DEPLOYMENT, before);
+  });
+  const env = { MIX_DOMAIN: "mix.example.com", MIX_WORKERS_DEV: "false" };
+  let r = run("prepare", dir, env);
+  assert.match(r.env, /CF_ACCESS_READINESS_ORIGIN=https:\/\/mix\.example\.com/);
+  const st = JSON.parse(readFileSync(join(dir, "cf.json"), "utf8"));
+  st.workers = [{ id: "w1", name: "yt-music-playlist-mix" }];
+  writeFileSync(join(dir, "cf.json"), JSON.stringify(st));
+  r = run("finish", dir, env);
+  assert.equal(JSON.parse(readFileSync(DEPLOYMENT, "utf8")).url, "https://mix.example.com");
+  assert.ok(r.state.calls.includes("PROBE https://mix.example.com/"));   // ログイン画面に送られるかも独自ドメインで
+  // workers.dev を残すときは、起動確認は workers.dev（CF_ACCESS_READINESS_ORIGIN は要らない）
+  const dir2 = mkdtempSync(join(tmpdir(), "cf-"));
+  t.after(() => rmSync(dir2, { recursive: true, force: true }));
+  r = run("prepare", dir2, { MIX_DOMAIN: "mix.example.com" });
+  assert.doesNotMatch(r.env, /CF_ACCESS_READINESS_ORIGIN/);
+});

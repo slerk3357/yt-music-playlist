@@ -112,6 +112,8 @@ Google Cloud の OAuth 設定の代わりに、Google Apps Script で「YouTube 
 | Secret | `CF_ACCESS_CLIENT_SECRET` | 3-4. のサービストークンの Client Secret |
 | Variable | `ALLOWED_EMAILS` | （任意）さらにメールアドレスで絞るとき。ログインできるのはもともとこの Cloudflare アカウントのメンバーだけなので、ふつうは不要 |
 | Secret | `CLOUDFLARE_ACCOUNT_ID` | （トークンが複数のアカウントを使えるときだけ）アカウント ID |
+| Variable | `MIX_DOMAIN` | （任意）独自ドメイン（例 `mix.example.com`）。「オリジナルミックスリスト」の「独自ドメインを使うとき」を参照 |
+| Variable | `MIX_WORKERS_DEV` | （任意）`false` にすると workers.dev の URL を閉じる（`MIX_DOMAIN` があるときだけ） |
 
 - `YT_TOKEN_URL` は URL だけが漏れてもトークンは受け取れません（GitHub の OIDC トークンが必要なため）。秘密にしているのは、無関係な人に叩かれないようにするためです。
 - 毎日の同期とミックスAPIの間は二重に確かめます。サービストークンで Access を通り（これがないリクエストは Worker に届く前に止まる）、さらに Worker が GitHub の OIDC トークンの署名を確かめます。サービストークンが漏れただけでは使えません。
@@ -197,6 +199,18 @@ git config core.hooksPath .githooks   # 以後、config.yaml をコミットす�
 - Worker のシークレット：`SYNC_CLIENT_ID`（同期用のサービストークン）、`ALLOWED_REPOSITORY`・`ALLOWED_REPOSITORY_ID`（同期用 API を呼べるリポジトリ。この非公開リポジトリ）、`ACCESS_AUD`・`ACCESS_TEAM_DOMAIN`（Access の JWT の確認用）、（あれば）`ALLOWED_EMAILS`
 - デプロイ後の起動確認：同期用のサービストークンで Access を通ります
 - Worker の URL を `worker/deployment.json` に書いて commit（毎日の同期が読む。別の URL を使うときは Variable `MIX_WORKER_URL`）
+
+**独自ドメインを使うとき**
+1. ドメインが Cloudflare に登録してある（ネームサーバーが Cloudflare の）ゾーンであることを確かめます。
+2. API トークン（My Profile → API Tokens → そのトークンの Edit）に、**Zone → Workers Routes → Edit** を足し、Zone Resources でそのドメインのゾーンを選びます。
+3. GitHub の Variable `MIX_DOMAIN` にドメイン（例 `mix.example.com`。`https://` やパスは付けない）を登録します。workers.dev の URL を閉じるなら、Variable `MIX_WORKERS_DEV` を `false` にします。
+4. Actions →「deploy-worker」を手動で実行します。Worker にそのドメインが付き（DNS レコードと証明書は Cloudflare が自動で作る）、次が自動でそろいます。
+   - Access：Worker 単位で守っているので、独自ドメインも同じログインの対象になります
+   - 毎日の同期が使う URL（`worker/deployment.json`）と、デプロイ後の「ログイン画面に送られるか」の確認先
+   - workers.dev を閉じた場合の起動確認（Access の認証情報を独自ドメインに送る `CF_ACCESS_READINESS_ORIGIN`）
+5. スマホで独自ドメインの URL を開き、ログインし直してホーム画面に追加し直します（ログインはドメインごとです）。
+
+実際のドメイン名は GitHub の Variable にだけ書き、公開リポジトリのコードには書きません（`worker/domain.mjs` が読む）。
 
 **以前の Worker（`yt-music-mix`、Workers Builds で自動ビルド）から移るとき**
 1. 「セットアップ」の 3.・4. を済ませ、Actions →「deploy-worker」→「Run workflow」で新しい Worker を作ります。

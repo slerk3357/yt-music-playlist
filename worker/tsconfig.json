@@ -24,6 +24,8 @@
     "env.ts",
     "void.config.ts",
     "vite.config.ts",
-    ".void/**/*.d.ts"
+    ".void/**/*.d.ts",
+    "domain.mjs",
+    "domain.d.mts"
   ]
 }
