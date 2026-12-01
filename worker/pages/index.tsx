@@ -1,6 +1,6 @@
 // メニュー：ミックスを開くリンクと、管理画面への入り口
 import { Link } from '@void/react';
-import { ClipboardCheck, Hand, ListMusic, ListPlus, Shuffle, Star } from 'lucide-react';
+import { ClipboardCheck, Hand, ListChecks, ListMusic, ListPlus, Shuffle, Star } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { Alert, AlertDescription, AlertTitle } from '../src/components/ui/alert';
 import { Badge } from '../src/components/ui/badge';
@@ -65,6 +65,16 @@ export default function Menu({ generatedAt, playlists, videos, tops, counts }: P
       <section className="mt-6 space-y-2">
         <MixLink href="/random" icon={<Shuffle className="size-5" />} label="完全ランダム" />
         <MixLink href="/playlists?k=3" icon={<ListMusic className="size-5" />} label="ランダム再生リスト" note="3つの再生リストから" />
+        <Link
+          href="/builder"
+          className="hover:bg-accent flex items-center gap-3 rounded-lg border px-4 py-3 transition-colors active:scale-[0.99]"
+        >
+          <span className="bg-secondary text-secondary-foreground flex size-9 items-center justify-center rounded-md">
+            <ListChecks className="size-5" />
+          </span>
+          <span className="flex-1 font-medium">一時リストを作る</span>
+          <span className="text-muted-foreground text-xs">曲を検索して選ぶ</span>
+        </Link>
       </section>
 
       <section className="mt-8">

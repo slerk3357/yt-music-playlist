@@ -485,6 +485,10 @@ def test_mix_index(tmp_path):
     assert all("d3" not in p["videos"] for p in idx["playlists"])
     top = idx["top_favorites"][0]
     assert top["name"] == "アリス" and top["playlists"] == ["PLalice", "PLaliceOther"]
+    # 「一時リストを作る」画面で検索するための曲名とチャンネル名（ミックスに使う曲だけ）
+    assert idx["videos"]["a1"] == {"t": "『オリジナル曲』アリス MV", "c": A}
+    assert "d3" not in idx["videos"]
+    assert set(idx["videos"]) == {v for p in idx["playlists"] for v in p["videos"]}
 
 
 def test_topic_channel_fallbacks(tmp_path):

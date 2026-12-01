@@ -3,6 +3,7 @@
 Cloudflare Worker（worker/）がこのファイルを非公開リポジトリから読み、ミックスを作る。
 対象は config.yaml で管理している再生リストのうち、「未仕分け」と ignore_playlists を除いたもの。
 動画は台帳で present（入っていて、削除・非公開でない）のものだけ。
+videos には、Worker の「一時リストを作る」画面で検索するための曲名とチャンネル名を入れる（動画ID → {t, c}）。
 """
 from __future__ import annotations
 
@@ -20,7 +21,7 @@ def build(cfg: Config, ledger: Ledger, generated_at: str) -> dict:
     ignored = rules.ignored_playlist_ids(cfg)
     fixed = rules.fixed_playlists(cfg)
     excluded = {fixed["unsorted"].id, fixed["rejected"].id} - {None}   # 未仕分け・提案を却下はミックスに使わない
-    playlists, included = [], set()
+    playlists, included, videos = [], set(), {}
     for pl in rules.declared_playlists(cfg):
         pid = pl.id
         if not pid or pid in ignored or pid in excluded or pid in included:
@@ -30,6 +31,12 @@ def build(cfg: Config, ledger: Ledger, generated_at: str) -> dict:
             continue
         items = sorted((e for e in doc["items"].values() if e.get("status") == "present"),
                        key=lambda e: (e.get("position") is None, e.get("position") or 0))
+        for e in items:
+            v = videos.setdefault(e["video_id"], {})
+            if e.get("title") and "t" not in v:
+                v["t"] = e["title"]
+            if e.get("channel_title") and "c" not in v:
+                v["c"] = e["channel_title"]
         playlists.append({"id": pid, "name": doc.get("title") or pl.name,
                           "kind": KIND.get(pl.key.split(":")[0], "other"),
                           "videos": [e["video_id"] for e in items]})
@@ -44,7 +51,8 @@ def build(cfg: Config, ledger: Ledger, generated_at: str) -> dict:
                [sp.get("playlist") for sp in e.get("specials") or []]
         pids = [r["id"] for r in refs if isinstance(r, dict) and r.get("id") in included]
         groups.append({"name": e["name"], "playlists": list(dict.fromkeys(pids))})
-    return {"version": 1, "generated_at": generated_at, "playlists": playlists, "top_favorites": groups}
+    return {"version": 1, "generated_at": generated_at, "playlists": playlists, "top_favorites": groups,
+            "videos": dict(sorted(videos.items()))}
 
 
 def write(path: Path, index: dict) -> None:
@@ -57,5 +65,8 @@ def write(path: Path, index: dict) -> None:
     lines += ["  ],", '  "top_favorites": [']
     gs = [json.dumps(g, ensure_ascii=False, separators=(",", ":")) for g in index["top_favorites"]]
     lines += [f"    {g}{',' if n < len(gs) - 1 else ''}" for n, g in enumerate(gs)]
-    lines += ["  ]", "}"]
+    lines += ["  ],", '  "videos": {']
+    vs = [f"{json.dumps(k)}:{json.dumps(v, ensure_ascii=False, separators=(',', ':'))}" for k, v in index.get("videos", {}).items()]
+    lines += [f"    {v}{',' if n < len(vs) - 1 else ''}" for n, v in enumerate(vs)]
+    lines += ["  }", "}"]
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")

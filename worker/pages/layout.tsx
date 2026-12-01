@@ -6,6 +6,7 @@ import '../src/styles.css';
 
 const NAV = [
   { href: '/', label: 'ミックス' },
+  { href: '/builder', label: '一時リスト' },
   { href: '/suggestions', label: '追加の提案' },
   { href: '/hand', label: '手で追加' },
   { href: '/review', label: '要確認' },

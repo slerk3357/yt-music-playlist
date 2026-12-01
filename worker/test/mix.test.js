@@ -163,11 +163,11 @@ test("ビルド時の組み込み（embed-data.mjs）：data/mix/ がなけれ�
 test("ルートのファイル構成（Void の routes/）", () => {
   const paths = ROUTE_TABLE.map((r) => `${Object.keys(r.module).filter((k) => k === k.toUpperCase()).join(",")} ${r.path}`).sort();
   assert.deepEqual(paths, [
-    "GET /hand/:n", "GET /playlists", "GET /random", "GET /suggestions/:n", "GET /top/:name",
+    "GET /hand/:n", "GET /make", "GET /playlists", "GET /random", "GET /suggestions/:n", "GET /top/:name", "GET /api/catalog",
     "GET /api/sync/decisions", "POST /api/decide", "POST /api/sync/ack",
   ].sort());
   // 画面は pages/（React）
-  assert.deepEqual(PAGE_TABLE.map((p) => p.path).sort(), ["/", "/hand", "/review", "/suggestions"]);
+  assert.deepEqual(PAGE_TABLE.map((p) => p.path).sort(), ["/", "/builder", "/hand", "/review", "/suggestions"]);
   for (const p of PAGE_TABLE) assert.equal(typeof p.module.loader, "function", p.path);
 });
 
@@ -442,4 +442,72 @@ test("要確認：メニューのお知らせと一覧（チャンネル・再�
   assert.equal(r.sections[1].items[0].name, "作業用 <BGM>");          // エスケープは React が行う
   assert.match(r.sections[0].todo, /「# 要確認…」のコメントを消します/);
   assert.deepEqual((await props(createHandler(INDEX_DATA, SUG2), "/review")).sections, []);
+});
+
+// ---- 一時リストを作る ----
+test("曲の一覧（/api/catalog）：管理している曲を重複なく、曲名・チャンネル・再生リストつきで", async () => {
+  setupWorld();
+  const index = { ...INDEX_DATA, videos: { a1: { t: "曲A1", c: "A" }, x: { t: "曲X", c: "A" }, o1: { t: "曲O", c: "B" } } };
+  const res = await createHandler(index).fetch(new Request("https://mix.example/api/catalog"), ENV, CTX);
+  assert.equal(res.status, 200);
+  assert.match(res.headers.get("Cache-Control"), /private/);
+  const c = await res.json();
+  assert.deepEqual(c.playlists.map((p) => p.name), ["Aチャンネル", "その他A", "特別", "曲"]);   // 空の再生リストは除く
+  assert.equal(c.videos.length, 7);
+  const x = c.videos.find((v) => v.id === "x");
+  assert.deepEqual(x.p, [0, 1]);                                          // 2つの再生リストに入っている
+  assert.equal(c.channels[x.c], "A");
+  assert.equal(c.videos.find((v) => v.id === "s1").t, "s1");             // 曲名がなければ動画ID
+  // ログインしていなければ読めない
+  assert.equal((await createHandler(index).fetch(new Request("https://mix.example/api/catalog"), ENV, {})).status, 403);
+});
+
+test("選んだ曲の一時リスト（/make）：管理している曲だけ・50曲まで・選んだ順", async () => {
+  const seen = [];
+  globalThis.fetch = async (url) => {
+    seen.push(new URL(url).searchParams.get("video_ids"));
+    return new Response(null, { status: 303, headers: { location: "https://www.youtube.com/watch?v=c1&list=TLGGabc" } });
+  };
+  const w = createHandler(INDEX_DATA);
+  const get = async (qs) => w.fetch(new Request(`https://mix.example/make?${qs}`), ENV, CTX);
+  let res = await get("v=c1,a1,c1");
+  assert.equal(res.status, 302);
+  assert.match(res.headers.get("Location"), /^https:\/\/music\.youtube\.com\/.*list=TLGGabc/);
+  assert.equal(seen.at(-1), "c1,a1");                                     // 重複を除き、選んだ順
+  res = await get("v=c1&to=youtube");
+  assert.match(res.headers.get("Location"), /^https:\/\/www\.youtube\.com\//);
+  const j = await (await get("v=c1,a1&format=json")).json();
+  assert.match(j.music_url, /music\.youtube\.com/);
+  assert.match(j.youtube_url, /www\.youtube\.com/);
+  assert.equal((await get("v=c1,zz")).status, 400);                       // 管理していない曲
+  assert.equal((await get("v=")).status, 400);
+  const many = Array.from({ length: 51 }, (_, i) => `m${i}`).join(",");
+  assert.equal((await get(`v=${many}`)).status, 400);
+  assert.equal((await w.fetch(new Request("https://mix.example/make?v=c1"), ENV, {})).status, 403);
+});
+
+test("一時リストを作る画面の検索：語の AND・再生リスト・チャンネルで絞り込み、上限までまとめて追加", async () => {
+  const { addAll, search, shuffle, MAX_SELECTED } = await import("../src/builder.ts");
+  const catalog = {
+    generatedAt: null,
+    playlists: [{ name: "夜の曲", kind: "song", count: 2 }, { name: "Aチャンネル", kind: "channel", count: 2 }],
+    channels: ["歌い手Ａ", "B"],
+    videos: [
+      { id: "v1", t: "星の歌 / 歌い手A", c: 0, p: [1] },
+      { id: "v2", t: "Hoshi no Uta (cover)", c: 1, p: [0] },
+      { id: "v3", t: "夜の歌 / 歌い手A", c: 0, p: [0, 1] },
+    ],
+  };
+  const f = (o) => search(catalog, { q: "", playlist: null, channel: null, ...o });
+  assert.deepEqual(f({}), [0, 1, 2]);
+  assert.deepEqual(f({ q: "歌い手a" }), [0, 2]);                          // 全角・大文字の違いは問わない
+  assert.deepEqual(f({ q: "HOSHI uta" }), [1]);                           // すべての語を含む
+  assert.deepEqual(f({ q: "夜の曲" }), [1, 2]);                           // 再生リスト名でも
+  assert.deepEqual(f({ playlist: 0 }), [1, 2]);
+  assert.deepEqual(f({ playlist: 1, channel: 0, q: "夜" }), [2]);
+  const { next, skipped } = addAll(Array.from({ length: MAX_SELECTED - 1 }, (_, i) => `s${i}`), ["s0", "n1", "n2"]);
+  assert.equal(next.length, MAX_SELECTED);
+  assert.equal(next.at(-1), "n1");
+  assert.equal(skipped, 1);
+  assert.deepEqual(shuffle([1, 2, 3], () => 0).sort(), [1, 2, 3]);
 });

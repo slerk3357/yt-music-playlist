@@ -15,8 +15,17 @@ export type ReviewItem = { kind: string; id: string; name?: string; note?: strin
 export type Review = { version: number; generated_at: string | null; items: ReviewItem[] };
 export type MixIndex = {
   generated_at?: string | null;
-  playlists?: { id: string; name: string; videos?: string[] }[];
+  playlists?: { id: string; name: string; kind?: string; videos?: string[] }[];
   top_favorites?: { name: string; playlists: string[] }[];
+  videos?: Record<string, { t?: string; c?: string }>;
+};
+
+/** 「一時リストを作る」画面で検索する曲の一覧（GET /api/catalog）。p は playlists の番号、c は channels の番号 */
+export type Catalog = {
+  generatedAt: string | null;
+  playlists: { name: string; kind: string; count: number }[];
+  channels: string[];
+  videos: { id: string; t: string; c: number; p: number[] }[];
 };
 export type DecisionRecord = { target: string; video: string; action: string; applied_at?: string | null; [k: string]: unknown };
 export type Decisions = Map<string, DecisionRecord>;
@@ -173,4 +182,41 @@ export function reviewView(review: Review) {
       })),
     })).filter((s) => s.items.length),
   };
+}
+
+/** 管理している曲（ミックスの対象と同じ）を、検索しやすい形にする。 */
+export function catalogView(index: MixIndex): Catalog {
+  const playlists = (index.playlists || []).filter((p) => (p.videos || []).length > 0);
+  const meta = index.videos || {};
+  const chIndex = new Map<string, number>();
+  const channels: string[] = [];
+  const byId = new Map<string, { id: string; t: string; c: number; p: number[] }>();
+  playlists.forEach((pl, n) => {
+    for (const id of pl.videos || []) {
+      let v = byId.get(id);
+      if (!v) {
+        const ch = meta[id]?.c || "";
+        if (!chIndex.has(ch)) {
+          chIndex.set(ch, channels.length);
+          channels.push(ch);
+        }
+        v = { id, t: meta[id]?.t || id, c: chIndex.get(ch)!, p: [] };
+        byId.set(id, v);
+      }
+      v.p.push(n);
+    }
+  });
+  return {
+    generatedAt: index.generated_at || null,
+    playlists: playlists.map((p) => ({ name: p.name, kind: p.kind || "other", count: (p.videos || []).length })),
+    channels,
+    videos: [...byId.values()],
+  };
+}
+
+/** 管理している曲の動画ID の集合（GET /make で、管理している曲だけを受け付けるため）。 */
+export function managedIds(index: MixIndex): Set<string> {
+  const s = new Set<string>();
+  for (const p of index.playlists || []) for (const v of p.videos || []) s.add(v);
+  return s;
 }

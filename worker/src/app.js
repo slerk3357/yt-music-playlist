@@ -9,12 +9,18 @@ import { ACTIONS, stateLabel } from "./decisions.js";
 import {
   MAX_VIDEOS, YT_PACKAGE, intentUrl, musicUrl, parseWatchRedirect, pickMix, watchVideosUrl, youtubeUrl,
 } from "./mix.js";
-import { EMPTY_REVIEW, EMPTY_SUGGESTIONS, readDecisions, suggestionIndex, undecided } from "./views.ts";
+import {
+  EMPTY_REVIEW, EMPTY_SUGGESTIONS, catalogView, managedIds, readDecisions, suggestionIndex, undecided,
+} from "./views.ts";
 
 /** 組み込んだデータから、ルートで使うデータを作る。 */
 export function buildData(index, suggestions, review) {
   const sug = { ...EMPTY_SUGGESTIONS, ...(suggestions || {}) };
-  return { index, sug, review: { ...EMPTY_REVIEW, ...(review || {}) }, sugIndex: suggestionIndex(sug) };
+  return {
+    index, sug, review: { ...EMPTY_REVIEW, ...(review || {}) }, sugIndex: suggestionIndex(sug),
+    // 「一時リストを作る」用（組み込みデータから一度だけ作る）
+    catalog: catalogView(index), managed: managedIds(index),
+  };
 }
 
 const NO_STORE = { "Cache-Control": "no-store" };
@@ -88,6 +94,46 @@ export async function handOpenRoute(c) {
   const target = q.app === "intent" ? intentUrl(yt, YT_PACKAGE) : yt;
   if (wantsJson(q)) return json({ name: g.name, videos: ids, temporary_list: temp?.list ?? null, open_url: target });
   return redirect(target);
+}
+
+/**
+ * GET /make?v=<動画ID>,<動画ID>,…&to=music|youtube 選んだ曲（管理している曲だけ・50曲まで・選んだ順）の一時リストを開く。
+ * app=intent で Android のアプリを指定、format=json で URL だけを返す（画面の「リンクを作る」）。
+ */
+export async function makeRoute(c) {
+  const q = query(c);
+  const { managed } = c.get("data");
+  const ids = [...new Set(String(q.v || "").split(",").map((s) => s.trim()).filter(Boolean))];
+  if (ids.length === 0) return wantsJson(q) ? json({ error: "曲を選んでください" }, 400) : text("曲を選んでください", 400);
+  if (ids.length > MAX_VIDEOS) {
+    const error = `一度に開けるのは ${MAX_VIDEOS} 曲までです`;
+    return wantsJson(q) ? json({ error }, 400) : text(error, 400);
+  }
+  const unknown = ids.filter((id) => !managed.has(id));
+  if (unknown.length) {
+    const error = `管理していない曲が含まれています: ${unknown.slice(0, 5).join(", ")}`;
+    return wantsJson(q) ? json({ error }, 400) : text(error, 400);
+  }
+  const temp = await tempList(c, ids);
+  const music = temp ? musicUrl(temp, q.open) : null;
+  const youtube = temp ? youtubeUrl(temp) : null;
+  const fallback = watchVideosUrl(ids);
+  let target;
+  if (q.to === "youtube") target = youtube ? (q.app === "intent" ? intentUrl(youtube, YT_PACKAGE) : youtube) : fallback;
+  else target = music ? (q.app === "intent" ? intentUrl(music) : music) : fallback;
+  if (wantsJson(q)) {
+    return json({ videos: ids, temporary_list: temp?.list ?? null, music_url: music, youtube_url: youtube, fallback_url: fallback, open_url: target });
+  }
+  return redirect(target);
+}
+
+/** GET /api/catalog 「一時リストを作る」画面で検索する、管理している曲の一覧 */
+export function catalogRoute(c) {
+  const { catalog } = c.get("data");
+  // 中身はデプロイごとに決まるので、ブラウザに少しの間覚えさせる（ログインした人だけのデータなので private）
+  return new Response(JSON.stringify(catalog), {
+    headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "private, max-age=600" },
+  });
 }
 
 // ---- API -------------------------------------------------------------------------------
