@@ -4,8 +4,9 @@ import { text } from "./app.js";
 
 /**
  * Cloudflare Access で認証されたリクエストだけを通す。
- * 画面と /api/decide はログインした人（メールアドレスのある認証）だけ、/api/sync/… は毎日の同期（GitHub の OIDC）だけ。
- * settings(c) は { ALLOWED_EMAILS, ALLOWED_REPOSITORY, ALLOWED_REPOSITORY_ID, remember } を返す。
+ * 画面と /api/decide はログインした人（メールアドレスのある認証）だけ、
+ * /api/sync/… は毎日の同期（同期用のサービストークン＋GitHub の OIDC）だけ。
+ * settings(c) は { ALLOWED_EMAILS, SYNC_CLIENT_ID, ALLOWED_REPOSITORY, ALLOWED_REPOSITORY_ID, remember } を返す。
  * Void の内部用のパス（/__void…。デプロイ時の起動確認など）は対象外。
  */
 export function accessMiddleware(settings) {

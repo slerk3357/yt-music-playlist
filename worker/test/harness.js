@@ -3,7 +3,7 @@
 // 画面（pages/*.server.ts）は、loader の結果（React のコンポーネントに渡すデータ）を JSON で返すルートとして載せる
 //   （コンポーネントの描画は Vite が必要なので、ここでは確かめない）。
 // 本番の middleware/ の代わりに、src/middleware.js の同じ処理を、テスト用の値（env）で載せる。
-//   env.ALLOWED_EMAILS / env.ALLOWED_REPOSITORY / env.ALLOWED_REPOSITORY_ID : 認証の確認に使う値
+//   env.ALLOWED_EMAILS / env.SYNC_CLIENT_ID / env.ALLOWED_REPOSITORY / env.ALLOWED_REPOSITORY_ID : 認証の確認に使う値
 //   env.JWKS_FETCH                          : GitHub の公開鍵を返す fetch の代用品（OIDC の確認用）
 //   env.DECISIONS                           : 決定の保存先（{ idFromName, get } を持つ代用品。なければ null）
 import { readdirSync, statSync } from "node:fs";
@@ -48,6 +48,7 @@ export function createHandler(index, suggestions, review) {
   const seen = new Set();   // 使った OIDC トークンの jti（本番は D1）
   app.use(accessMiddleware((c) => ({
     ALLOWED_EMAILS: c.env?.ALLOWED_EMAILS,
+    SYNC_CLIENT_ID: c.env?.SYNC_CLIENT_ID,
     ALLOWED_REPOSITORY: c.env?.ALLOWED_REPOSITORY,
     ALLOWED_REPOSITORY_ID: c.env?.ALLOWED_REPOSITORY_ID,
     fetchImpl: c.env?.JWKS_FETCH,

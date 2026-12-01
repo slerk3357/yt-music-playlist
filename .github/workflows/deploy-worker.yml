@@ -56,7 +56,7 @@ jobs:
       - run: npm test && npm run typecheck
         if: steps.secrets.outputs.ok == 'true'
         working-directory: worker
-      # Cloudflare 側の自動設定（worker/scripts/cloudflare.mjs）。保存しておく秘密は CLOUDFLARE_API_TOKEN だけ
+      # Cloudflare 側の自動設定（worker/scripts/cloudflare.mjs）
       - name: prepare (Cloudflare)
         if: steps.secrets.outputs.ok == 'true'
         working-directory: worker
@@ -64,14 +64,18 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           ALLOWED_EMAILS: ${{ vars.ALLOWED_EMAILS }}
-        # アカウント ID・workers.dev のサブドメイン・（Access 設定済みなら）起動確認用の一時サービストークンを、
-        # 次の手順の環境変数（CLOUDFLARE_ACCOUNT_ID など・CF_ACCESS_CLIENT_ID/SECRET）に入れる
+          CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
+          CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
+        # アカウント ID と workers.dev のサブドメインを、次の手順の環境変数に入れる
         run: node scripts/cloudflare.mjs prepare
       - name: void deploy
         if: steps.secrets.outputs.ok == 'true'
         working-directory: worker
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          # Access の内側の Worker の起動確認（readiness）に使う。同期用と同じサービストークン
+          CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
+          CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
         run: npx --no-install void deploy --platform cloudflare
       - name: finish (Cloudflare)
         if: steps.secrets.outputs.ok == 'true'
@@ -79,16 +83,11 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           ALLOWED_EMAILS: ${{ vars.ALLOWED_EMAILS }}
-        # Access（ログイン・/api/sync/ の素通し）、Worker のシークレット（ALLOWED_EMAILS・ALLOWED_REPOSITORY(_ID)）、
-        # Worker の URL（worker/deployment.json）
+          CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
+          CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
+        # Access（ログイン・同期用のサービストークン）、Worker のシークレット（ALLOWED_EMAILS・SYNC_CLIENT_ID・
+        # ALLOWED_REPOSITORY(_ID)）、Worker の URL（worker/deployment.json）
         run: node scripts/cloudflare.mjs finish
-      - name: cleanup (Cloudflare)
-        if: always() && steps.secrets.outputs.ok == 'true'
-        working-directory: worker
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          ALLOWED_EMAILS: ${{ vars.ALLOWED_EMAILS }}
-        run: node scripts/cloudflare.mjs cleanup
       - name: commit void.lock.json / deployment.json
         if: steps.secrets.outputs.ok == 'true'
         run: |

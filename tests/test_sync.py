@@ -907,7 +907,7 @@ def test_premiere_is_rechecked_and_treated_as_new(tmp_path):
 
 
 def test_remote_uses_github_oidc(tmp_path, monkeypatch):
-    """Worker の同期用 API は、呼ぶたびに GitHub の OIDC トークン（宛先は Worker のオリジン）を付ける。"""
+    """Worker の同期用 API は、サービストークンと、呼ぶたびに GitHub の OIDC トークン（宛先は Worker のオリジン）を付ける。"""
     import io
     import json
     from ytpl import decisions as dmod
@@ -931,15 +931,15 @@ def test_remote_uses_github_oidc(tmp_path, monkeypatch):
             return False
 
     def urlopen(req, timeout):
-        seen.append((req.full_url, req.get_header("Authorization")))
+        seen.append((req.full_url, req.get_header("Authorization"), req.get_header("Cf-access-client-id")))
         return Res(json.dumps({"decisions": [], "acknowledged": 1}).encode())
 
     monkeypatch.setattr(dmod.urllib.request, "urlopen", urlopen)
-    r = dmod.Remote("https://mix.example.workers.dev/", id_token=token)
+    r = dmod.Remote("https://mix.example.workers.dev/", "cid.access", "sec", id_token=token)
     assert r.fetch() == []
     assert r.ack([{"target": "a"}]) == 1
     assert auds == ["https://mix.example.workers.dev"] * 2
-    assert seen == [("https://mix.example.workers.dev/api/sync/decisions", "Bearer tok1"),
-                    ("https://mix.example.workers.dev/api/sync/ack", "Bearer tok2")]
+    assert seen == [("https://mix.example.workers.dev/api/sync/decisions", "Bearer tok1", "cid.access"),
+                    ("https://mix.example.workers.dev/api/sync/ack", "Bearer tok2", "cid.access")]
     monkeypatch.delenv("ACTIONS_ID_TOKEN_REQUEST_URL", raising=False)
     assert dmod.Remote.from_env() is None          # GitHub Actions の外では使わない

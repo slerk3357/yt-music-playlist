@@ -318,18 +318,25 @@ async function oidc(over = {}) {
   return `${input}.${sig}`;
 }
 
-test("同期用 API：GitHub の OIDC トークンで確かめ、決定を返し、反映結果を記録する", async () => {
+test("同期用 API：Access を通った同期用のサービストークン＋GitHub の OIDC トークンで確かめる", async () => {
   setupWorld();
   const ns = fakeNamespace();
-  const env = { ...ENV, DECISIONS: ns, ALLOWED_REPOSITORY: "me/playlists", ALLOWED_REPOSITORY_ID: "123", JWKS_FETCH };
+  const env = { ...ENV, DECISIONS: ns, SYNC_CLIENT_ID: "abc.access", ALLOWED_REPOSITORY: "me/playlists", ALLOWED_REPOSITORY_ID: "123", JWKS_FETCH };
   const w = createHandler(INDEX_DATA, SUG2);
   await w.fetch(post("/api/decide", { target: "PLother", video: VID(1), action: "add" }), env, CTX);
-  // /api/sync/ は Access を素通しにしてあるので、Access の情報（ctx.access）はない
+  // Access が通したサービストークンのリクエスト（メールアドレスなし、common_name が Client ID）
+  const svc = (cn = "abc.access") => ({ access: { getIdentity: async () => ({ common_name: cn }) } });
   const get = (token) => new Request("https://mix.example/api/sync/decisions", {
     headers: token ? { Authorization: `Bearer ${token}` } : {},
   });
-  const status = async (token, e = env) => (await w.fetch(get(token), e, {})).status;
-  assert.equal(await status(null), 403);                                                     // トークンなし
+  const status = async (token, e = env, ctx = svc()) => (await w.fetch(get(token), e, ctx)).status;
+  // サービストークンの確認
+  assert.equal(await status(await oidc(), env, {}), 403);                                    // Access を通っていない
+  assert.equal(await status(await oidc(), env, svc("other.access")), 403);                   // 別のサービストークン
+  assert.equal(await status(await oidc(), env, CTX), 403);                                   // ログインした人
+  assert.equal(await status(await oidc(), { ...env, SYNC_CLIENT_ID: "" }), 403);             // 設定なし
+  // OIDC の確認（サービストークンだけでは使えない）
+  assert.equal(await status(null), 403);                                                     // OIDC トークンなし
   assert.equal(await status(await oidc({ repository: "evil/playlists" })), 403);              // 別のリポジトリ
   assert.equal(await status(await oidc({ repository_id: "999" })), 403);                      // 作り直された同名のリポジトリ
   assert.equal(await status(await oidc({ ref: "refs/heads/dev" })), 403);                     // main 以外
@@ -343,11 +350,11 @@ test("同期用 API：GitHub の OIDC トークンで確かめ、決定を返し
   const once = await oidc();
   assert.equal(await status(once), 200);
   assert.equal(await status(once), 403);                                                     // 使い回し
-  // OIDC トークンでは、画面や /api/decide は使えない
+  // サービストークン（＋OIDC）では、画面や /api/decide は使えない
   const bearer = { Authorization: `Bearer ${await oidc()}` };
-  assert.equal((await w.fetch(new Request("https://mix.example/suggestions", { headers: bearer }), env, {})).status, 403);
-  assert.equal((await w.fetch(post("/api/decide", { target: "PLother", video: VID(2), action: "add" }, bearer), env, {})).status, 403);
-  const { decisions } = await (await w.fetch(get(await oidc()), env, {})).json();
+  assert.equal((await w.fetch(new Request("https://mix.example/suggestions", { headers: bearer }), env, svc())).status, 403);
+  assert.equal((await w.fetch(post("/api/decide", { target: "PLother", video: VID(2), action: "add" }, bearer), env, svc())).status, 403);
+  const { decisions } = await (await w.fetch(get(await oidc()), env, svc())).json();
   assert.equal(decisions.length, 1);
   const d = decisions[0];
   assert.equal(d.target_name, "その他A");
@@ -358,9 +365,9 @@ test("同期用 API：GitHub の OIDC トークンで確かめ、決定を返し
     body: JSON.stringify({ results }),
   });
   // 古い decided_at の結果は無視する
-  let r = await (await w.fetch(await ack([{ ...d, decided_at: "old", result: "added" }]), env, {})).json();
+  let r = await (await w.fetch(await ack([{ ...d, decided_at: "old", result: "added" }]), env, svc())).json();
   assert.equal(r.acknowledged, 0);
-  r = await (await w.fetch(await ack([{ target: d.target, video: d.video, decided_at: d.decided_at, result: "added" }]), env, {})).json();
+  r = await (await w.fetch(await ack([{ target: d.target, video: d.video, decided_at: d.decided_at, result: "added" }]), env, svc())).json();
   assert.equal(r.acknowledged, 1);
   const v = await props(w, "/suggestions", env);
   assert.equal(v.groups[0].items.find((x) => x.id === VID(1)).label, "追加済み");

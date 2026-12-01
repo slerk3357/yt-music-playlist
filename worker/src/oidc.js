@@ -1,8 +1,9 @@
 // 毎日の同期（GitHub Actions）からの呼び出しを、GitHub の OIDC トークンで確かめる。
 // Apps Script（gas/Code.gs）と同じ確認をする。保存しておく秘密はない。
 //
-// 同期は Authorization: Bearer <OIDC トークン> を付けて /api/sync/… を呼ぶ。トークンの宛先（aud）は Worker のオリジン
-// （https://<Worker>.<サブドメイン>.workers.dev）。/api/sync/ は Cloudflare Access を素通しにしてあり、ここで確かめる。
+// 同期は、Access を通るためのサービストークン（CF-Access-Client-Id/Secret）に加えて、
+// Authorization: Bearer <OIDC トークン> を付けて /api/sync/… を呼ぶ。トークンの宛先（aud）は Worker のオリジン
+// （https://<Worker>.<サブドメイン>.workers.dev）。サービストークンが漏れても、これがなければ使えない。
 
 export const OIDC_ISSUER = "https://token.actions.githubusercontent.com";
 const JWKS_URL = `${OIDC_ISSUER}/.well-known/jwks`;

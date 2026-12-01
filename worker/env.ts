@@ -5,6 +5,8 @@ import { defineEnv, string } from 'void/env';
 export default defineEnv({
   // 使ってよいアカウントのメールアドレス（カンマ区切り）。Access のポリシーに加えた二重の確認
   ALLOWED_EMAILS: string().optional(),
+  // 毎日の同期に使う Cloudflare Access のサービストークンの Client ID（/api/sync/… をこのトークンだけに許す）
+  SYNC_CLIENT_ID: string().optional(),
   // 同期用 API（/api/sync/…）を呼べる GitHub リポジトリ（持ち主/名前）と、その数字の ID。OIDC トークンで確かめる
   ALLOWED_REPOSITORY: string().optional(),
   ALLOWED_REPOSITORY_ID: string().optional(),

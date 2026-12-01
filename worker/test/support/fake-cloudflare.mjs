@@ -3,7 +3,9 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 
 const file = process.env.FAKE_CF_STATE;
-const load = () => (existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : { workers: [], apps: [], tokens: [], secrets: {}, calls: [], n: 0 });
+const load = () => (existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : {
+  workers: [], apps: [], tokens: [{ id: "tok1", name: "yt-playlist-sync", client_id: "cid.access" }], secrets: {}, calls: [], n: 0,
+});
 
 globalThis.fetch = async (url, init = {}) => {
   const st = load();
@@ -24,6 +26,10 @@ globalThis.fetch = async (url, init = {}) => {
     const app = { ...body, id: `app${++st.n}` };
     st.apps.push(app);
     return ok(app);
+  }
+  if ((m = /^\/accounts\/acc1\/access\/apps\/(\w+)$/.exec(path)) && method === "DELETE") {
+    st.apps = st.apps.filter((a) => a.id !== m[1]);
+    return ok({ id: m[1] });
   }
   if ((m = /^\/accounts\/acc1\/access\/apps\/(\w+)$/.exec(path)) && method === "PUT") {
     st.apps = st.apps.map((a) => (a.id === m[1] ? body : a));
