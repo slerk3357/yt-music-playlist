@@ -18,6 +18,10 @@ export default defineConfig({
   },
   cloudflare: {
     name: 'yt-music-playlist-mix',
-    workers_dev: true,
+    // 公開先は全部ここで決める（書かないと、ダッシュボードでの設定を引き継ごうとして、
+    // 引き継げないときにデプロイが止まる）。独自ドメインは使わない
+    workers_dev: true, // https://yt-music-playlist-mix.<サブドメイン>.workers.dev
+    preview_urls: true, // デプロイ時の起動確認に使う（Access で守られる）
+    routes: [],
   },
 });
