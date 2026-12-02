@@ -955,6 +955,18 @@ def target_words(cfg: Config, key: str) -> list[str]:
     return words
 
 
+def target_exclude_channels(cfg: Config, key: str) -> set[str]:
+    """「その他○○」（key が other:…）の other.exclude_channels のチャンネルID。ほかの提案先は空。"""
+    parts = key.split(":")
+    if parts[0] != "other":
+        return set()
+    try:
+        e = cfg.list(parts[1])[int(parts[2])]
+    except (IndexError, ValueError):
+        return set()
+    return set(chan_ids(cfg, (e.get("other") or {}).get("exclude_channels")))
+
+
 def mentions_word(text: str, words) -> bool:
     """正規化した文字列で、どれかの語を含むか（全角・半角や記号の違いは問わない）。"""
     t = nz(text or "")

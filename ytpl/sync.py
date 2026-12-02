@@ -845,8 +845,9 @@ def run(config_path="config.yaml", data_dir="data", report_path="reports/latest.
             rep.add("ほかの再生リストへの追加の提案（ミックスAPIの「追加の提案」の画面で追加・却下を選べます）",
                     f"{g['name']} ← {it['title']} / {it['channel']} (https://youtu.be/{it['id']}) — {note}")
 
-    # 8c. 前回まで提案していた曲のうち、設定に足した除外語（exclude_keywords）・誤判定語（ignore_words）で
-    #     提案先の候補から外れたものは、自動で「却下」にする（設定を戻しても、その提案先には再び提案しない）
+    # 8c. 前回まで提案していた曲のうち、設定に足した除外語（exclude_keywords）・誤判定語（ignore_words）・
+    #     除外チャンネル（other.exclude_channels）で提案先の候補から外れたものは、自動で「却下」にする
+    #     （設定を戻しても、その提案先には再び提案しない）
     if not dry_run:
         prev_path = data / "mix" / "suggestions.json"
         try:
@@ -860,7 +861,8 @@ def run(config_path="config.yaml", data_dir="data", report_path="reports/latest.
             if not tg:
                 continue
             words = rules.target_words(cfg, tg.pl.key)
-            if not words:
+            ex_channels = rules.target_exclude_channels(cfg, tg.pl.key)
+            if not words and not ex_channels:
                 continue
             for it in g.get("items") or []:
                 vid = it.get("id")
@@ -871,11 +873,14 @@ def run(config_path="config.yaml", data_dir="data", report_path="reports/latest.
                 v = catalog.get(vid) or {}
                 text = f"{v.get('title') or it.get('title') or ''}\n{v.get('description') or ''}"
                 hit = [w for w in words if rules.mentions_word(text, [w])]
+                why = f"設定の除外語・誤判定語（{'、'.join(hit)}）で提案から外れたため"
+                if not hit and v.get("channel_id") in ex_channels:
+                    hit = [f"除外チャンネル {v.get('channel_title') or v.get('channel_id')}"]
+                    why = f"設定の other.exclude_channels（{v.get('channel_title') or v.get('channel_id')}）で提案から外れたため"
                 if not hit:
                     continue
                 decisions.auto_reject(g["id"], vid, now_s, target_name=tg.pl.name, title=v.get("title") or it.get("title"),
-                                      channel=v.get("channel_title") or it.get("channel"),
-                                      reason=f"設定の除外語・誤判定語（{'、'.join(hit)}）で提案から外れたため")
+                                      channel=v.get("channel_title") or it.get("channel"), reason=why)
                 rep.add("設定の変更で提案から外れたため、自動で却下にした曲",
                         f"{tg.pl.name} ← {_label(catalog.get(vid), vid)}（{'、'.join(hit)}）")
 

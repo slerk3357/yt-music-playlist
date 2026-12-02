@@ -1033,3 +1033,29 @@ def test_old_review_comments_get_video_links(tmp_path):
     assert "# 末尾のコメント" in text
     review = json.loads((tmp_path / "data/mix/review.json").read_text(encoding="utf-8"))["items"]
     assert review[0]["video"] == "n1"
+
+
+def test_suggestion_excluded_by_new_exclude_channels_is_auto_rejected(tmp_path):
+    """「その他○○」に提案していた曲が、あとで足した other.exclude_channels で候補から外れたら、自動で却下にする。"""
+    import json
+    yt = setup(tmp_path)
+    yt.v["c7"] = V("c7", "雨の曲 / キャロル", CA, "01-06", desc="feat. @alice_official")
+    yt.pl["PLmisc"]["items"].append("c7")       # その他の曲に入っている → 「その他アリス」に提案される
+    run(yt=yt, now=day(1, 10), remote=None, **kw(tmp_path))
+    run(yt=yt, now=day(1, 11), remote=None, **kw(tmp_path))
+    sug = lambda: {(g["name"], it["id"]) for g in json.loads(
+        (tmp_path / "data/mix/suggestions.json").read_text(encoding="utf-8"))["groups"] for it in g["items"]}
+    assert ("その他アリス", "c7") in sug()
+    cfg_path = tmp_path / "config.yaml"
+    base = cfg_path.read_text(encoding="utf-8")
+    cfg_path.write_text(base.replace('      playlist: {id: "PLaliceOther", name: "その他アリス"}  # 行末のコメント',
+                                     f'      playlist: {{id: "PLaliceOther", name: "その他アリス"}}  # 行末のコメント\n'
+                                     f'      exclude_channels: [{{id: "{CA}", name: "キャロル"}}]'), encoding="utf-8")
+    text = run(yt=yt, now=day(1, 12), remote=None, **kw(tmp_path))
+    assert "自動で却下にした曲" in text and "除外チャンネル" in text
+    from ytpl.decisions import Decisions
+    rec = next(r for r in Decisions(tmp_path / "data/decisions.yaml").records.values() if r["video"] == "c7")
+    assert rec["action"] == "reject" and rec["target"] == "PLaliceOther" and "exclude_channels" in rec["error"]
+    cfg_path.write_text(base, encoding="utf-8")       # 設定を戻しても、もう提案しない
+    run(yt=yt, now=day(1, 13), remote=None, **kw(tmp_path))
+    assert ("その他アリス", "c7") not in sug()
