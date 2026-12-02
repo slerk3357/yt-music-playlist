@@ -1,24 +1,37 @@
 // メニュー：ミックスを開くリンクと、管理画面への入り口
 import { Link } from '@void/react';
-import { ClipboardCheck, Hand, ListChecks, ListMusic, ListPlus, Shuffle, Star } from 'lucide-react';
+import { ClipboardCheck, Hand, ListChecks, ListMusic, ListPlus, MonitorPlay, Shuffle, Star } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { Alert, AlertDescription, AlertTitle } from '../src/components/ui/alert';
 import { Badge } from '../src/components/ui/badge';
+import { Button } from '../src/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../src/components/ui/card';
 import { PageHeader, asOf } from '../src/components/page-header';
 import type { Props } from './index.server';
 
-// ミックスは YouTube Music へリダイレクトするので、画面遷移ではなく普通のリンクで開く
+// ミックスは YouTube Music か YouTube へリダイレクトするので、画面遷移ではなく普通のリンクで開く
 function MixLink({ href, icon, label, note }: { href: string; icon: ReactNode; label: string; note?: string }) {
+  const join = href.includes('?') ? '&' : '?';
   return (
-    <a
-      href={href}
-      className="hover:bg-accent flex items-center gap-3 rounded-lg border px-4 py-3 transition-colors active:scale-[0.99]"
-    >
-      <span className="bg-secondary text-secondary-foreground flex size-9 items-center justify-center rounded-md">{icon}</span>
-      <span className="flex-1 font-medium">{label}</span>
-      {note ? <span className="text-muted-foreground text-xs">{note}</span> : null}
-    </a>
+    <div className="flex items-center gap-3 rounded-lg border px-4 py-3">
+      <span className="bg-secondary text-secondary-foreground flex size-9 shrink-0 items-center justify-center rounded-md">{icon}</span>
+      <span className="min-w-0 flex-1">
+        <span className="block font-medium [overflow-wrap:anywhere]">{label}</span>
+        {note ? <span className="text-muted-foreground block text-xs">{note}</span> : null}
+      </span>
+      <span className="flex shrink-0 flex-col gap-1.5 sm:flex-row">
+        <Button asChild size="sm">
+          <a href={href} aria-label={`${label} を YouTube Music で開く`}>
+            <ListMusic />Music
+          </a>
+        </Button>
+        <Button asChild size="sm" variant="outline">
+          <a href={`${href}${join}to=youtube`} aria-label={`${label} を YouTube で開く`}>
+            <MonitorPlay />YouTube
+          </a>
+        </Button>
+      </span>
+    </div>
   );
 }
 
@@ -38,7 +51,7 @@ export default function Menu({ generatedAt, playlists, videos, tops, counts }: P
   return (
     <>
       <PageHeader title="オリジナルミックス">
-        {playlists} 再生リスト・のべ {videos} 曲（{asOf(generatedAt)}）。開くたびに選び直します。
+        {playlists} 再生リスト・のべ {videos} 曲{asOf(generatedAt)}。開くたびに選び直します。
       </PageHeader>
 
       <div className="space-y-3">
@@ -105,6 +118,7 @@ export default function Menu({ generatedAt, playlists, videos, tops, counts }: P
       <p className="text-muted-foreground mt-6 text-xs">
         Android でブラウザが開く場合は、URL に <code>?app=intent</code> を付けてください（
         <a href="/random?app=intent" className="underline underline-offset-4">完全ランダム（Android アプリを指定）</a>）。
+        YouTube で開くときは <code>to=youtube</code> です。
       </p>
     </>
   );

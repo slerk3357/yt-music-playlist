@@ -459,12 +459,15 @@ def run(config_path="config.yaml", data_dir="data", report_path="reports/latest.
         #     どちらかに書かれている状態にする。どちらにもないチャンネルは ignore_channels に「# 要確認」付きで追加する
         #     （監視したいチャンネルは、利用者が3分類に移す）
         state.pop("auto_added_channels", None)   # 前の版の記録（もう使わない）
+        from .pull_config import add_review_links
+        add_review_links(cfg, ledger.docs)   # 前の版で付けた「# 要確認」に、理由の曲のリンクを書き足す
         found = rules.unlisted_channels(cfg, ledger.docs)
         if found:
             from .pull_config import add_ignored_channels
             for a in add_ignored_channels(cfg, list(found.values()), today):
                 rep.add("ignore_channels に追加したチャンネル（config.yaml に「# 要確認」。監視したいなら3分類へ移す）",
-                        f"{a.get('name')}（{a['id']}）: {a['where']}")
+                        f"{a.get('name')}（{a['id']}）: {a['where']}"
+                        + (f" https://youtu.be/{a['video']}" if a.get("video") else ""))
         for t in ledger.mark_deleted_playlists(set(alive), today):
             rep.add("警告", f"再生リスト「{t}」がYouTube上から消えています（台帳は保持）")
         for doc in ledger.docs.values():

@@ -59,9 +59,15 @@ export async function mixRoute(c, mode) {
   if (mix.videos.length === 0) return text("対象の曲がありません", 404);
   const temp = await tempList(c, mix.videos);
   const music = temp ? musicUrl(temp, q.open) : null;
+  const youtube = temp ? youtubeUrl(temp) : null;
+  // to=youtube なら YouTube、それ以外は YouTube Music で開く。
   // 一時リストを作れなかったときは、watch_videos の URL を直接開く（YouTube 側で一時リストになる）
-  const target = music ? (q.app === "intent" ? intentUrl(music) : music) : watchVideosUrl(mix.videos);
-  if (wantsJson(q)) return json({ ...mix, temporary_list: temp?.list ?? null, music_url: music, open_url: target });
+  let target;
+  if (q.to === "youtube") target = youtube ? (q.app === "intent" ? intentUrl(youtube, YT_PACKAGE) : youtube) : watchVideosUrl(mix.videos);
+  else target = music ? (q.app === "intent" ? intentUrl(music) : music) : watchVideosUrl(mix.videos);
+  if (wantsJson(q)) {
+    return json({ ...mix, temporary_list: temp?.list ?? null, music_url: music, youtube_url: youtube, open_url: target });
+  }
   return redirect(target);
 }
 

@@ -134,7 +134,7 @@ export default function Builder() {
     <div className="pb-40">
       <PageHeader title="一時リストを作る">
         管理している曲から選んで（{MAX_SELECTED} 曲まで・選んだ順）、YouTube か YouTube Music の一時リストとして開きます。
-        {catalog ? `全 ${catalog.videos.length} 曲（${asOf(catalog.generatedAt)}）。` : ''}
+        {catalog ? `全 ${catalog.videos.length} 曲${asOf(catalog.generatedAt)}。` : ''}
       </PageHeader>
 
       <Card className="mb-4 gap-3 py-4">

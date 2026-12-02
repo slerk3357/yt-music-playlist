@@ -10,5 +10,6 @@ export function PageHeader({ title, children }: { title: string; children?: Reac
 }
 
 export function asOf(at: string | null) {
-  return at ? `${at.slice(0, 16).replace('T', ' ')} 時点` : '';
+  // 括弧ごと返す（日時がなければ何も出さない）
+  return at ? `（${at.slice(0, 16).replace('T', ' ')} 時点）` : '';
 }

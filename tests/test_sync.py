@@ -820,7 +820,8 @@ def test_unlisted_channels_are_added_to_ignore_channels(tmp_path, capsys):
     import json
     review = json.loads((tmp_path / "data/mix/review.json").read_text(encoding="utf-8"))["items"]
     assert {"kind": "channel", "section": "ignore_channels", "id": X, "name": "新人X",
-            "note": "2026-01-11 自動追加：「その他の曲」の「新しい曲 / 新人X」"} in review
+            "note": "2026-01-11 自動追加：「その他の曲」の「新しい曲 / 新人X」", "video": "n1"} in review
+    assert "https://youtu.be/n1）" in line                              # コメントに、理由の曲へのリンク
     assert not any(it["id"] == Y for it in review)                    # 「# 要確認」のないものは出さない
     from ytpl.store import Catalog
     run(yt=yt, now=day(1, 12), remote=None, **kw(tmp_path))
@@ -1013,3 +1014,22 @@ def test_promoted_playlist_is_created_before_any_insert(tmp_path):
     assert ("create", "夜の曲") in calls
     first_add = next(i for i, c in enumerate(calls) if c[0] == "add")
     assert names.index("夜の曲") < first_add
+
+
+def test_old_review_comments_get_video_links(tmp_path):
+    """前の版で付けた ignore_channels の「# 要確認」（リンクなし）に、理由の曲のリンクを書き足す。"""
+    import json
+    yt = setup(tmp_path)
+    X = C("newcomer")
+    yt.v["n1"] = V("n1", "新しい曲 / 新人X", X, "01-05", ch_title="新人X")
+    yt.pl["PLmisc"]["items"].append("n1")
+    cfg_path = tmp_path / "config.yaml"
+    cfg_path.write_text(cfg_path.read_text(encoding="utf-8")
+                        + f'ignore_channels:\n  - {{id: "{X}", name: "新人X"}} # 要確認（2026-01-01 自動追加：「その他の曲」の「新しい曲 / 新人X」）\n'
+                        + '# 末尾のコメント\n', encoding="utf-8")
+    run(yt=yt, now=day(1, 10), remote=None, **kw(tmp_path))
+    text = cfg_path.read_text(encoding="utf-8")
+    assert "# 要確認（2026-01-01 自動追加：「その他の曲」の「新しい曲 / 新人X」 https://youtu.be/n1）" in text
+    assert "# 末尾のコメント" in text
+    review = json.loads((tmp_path / "data/mix/review.json").read_text(encoding="utf-8"))["items"]
+    assert review[0]["video"] == "n1"

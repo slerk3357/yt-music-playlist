@@ -835,7 +835,7 @@ def build_targets(cfg: Config, idx: Index, roles: dict[str, dict],
 
 def unlisted_channels(cfg: Config, ledger_docs: dict) -> dict[str, dict]:
     """管理対象の再生リストに入っている動画の投稿チャンネルのうち、config.yaml で監視対象にも
-    ignore_channels にもなっていないもの。チャンネルID -> {id, name, where}（where は見つけた場所の1つ）。
+    ignore_channels にもなっていないもの。チャンネルID -> {id, name, where, video}（where は見つけた場所の1つ、video はその動画ID）。
 
     管理対象の再生リストの動画のチャンネルは、すべてどちらかに書かれている状態にするため
     （毎日の同期は ignore_channels に「# 要確認」付きで追加し、ytpl.check は警告する）。
@@ -851,7 +851,8 @@ def unlisted_channels(cfg: Config, ledger_docs: dict) -> dict[str, dict]:
             ch = e.get("channel_id")
             if e.get("status") != "present" or not ch or ch in known or ch in out:
                 continue
-            out[ch] = {"id": ch, "name": e.get("channel_title"), "where": f"「{doc.get('title')}」の「{e.get('title')}」"}
+            out[ch] = {"id": ch, "name": e.get("channel_title"), "where": f"「{doc.get('title')}」の「{e.get('title')}」",
+                       "video": e.get("video_id")}
     return dict(sorted(out.items(), key=lambda kv: str(kv[1].get("name") or kv[0])))
 
 

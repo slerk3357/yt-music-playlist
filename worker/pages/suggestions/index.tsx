@@ -185,7 +185,7 @@ export default function Suggestions({ generatedAt, total, canDecide, misc, desti
   return (
     <>
       <PageHeader title="追加の提案">
-        {total} 件（{asOf(generatedAt)}）。提案は提案先の再生リストごとに分かれています。
+        {total} 件{asOf(generatedAt)}。提案は提案先の再生リストごとに分かれています。
       </PageHeader>
       {canDecide ? (
         <Alert className="mb-4">

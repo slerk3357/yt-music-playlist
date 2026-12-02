@@ -576,3 +576,27 @@ test("別の再生リストに追加：追加先は destinations のどれか（
   const r2 = await (await decide({ action: "add" })).json();
   assert.equal(r2.record.dest, null);
 });
+
+test("ミックスは YouTube Music（既定）と YouTube（to=youtube）のどちらでも開ける", async () => {
+  setupWorld();
+  const open = async (path) => (await worker.fetch(new Request(`https://mix.example${path}`), ENV, CTX)).headers.get("Location");
+  for (const path of ["/random", "/playlists?k=2", "/top/A"]) {
+    assert.match(await open(path), /^https:\/\/music\.youtube\.com\/.*list=TLGGxyz/, path);
+    const yt = await open(`${path}${path.includes("?") ? "&" : "?"}to=youtube`);
+    assert.match(yt, /^https:\/\/www\.youtube\.com\/.*list=TLGGxyz/, path);
+  }
+  assert.match(await open("/random?to=youtube&app=intent"), /^intent:\/\/.*package=com\.google\.android\.youtube;/);
+  const j = await (await worker.fetch(new Request("https://mix.example/random?format=json"), ENV, CTX)).json();
+  assert.match(j.youtube_url, /www\.youtube\.com/);
+});
+
+test("要確認：理由になった曲のリンク", async () => {
+  setupWorld();
+  const review = { version: 1, generated_at: null, items: [
+    { kind: "channel", id: "UCxxxxxxxxxxxxxxxxxxxxxx", name: "X", note: "自動追加", video: "vid00000001" },
+    { kind: "playlist", id: "PLy", name: "Y", note: "" },
+  ] };
+  const r = await props(createHandler(INDEX_DATA, SUG2, review), "/review");
+  assert.equal(r.sections[0].items[0].videoUrl, "https://youtu.be/vid00000001");
+  assert.equal(r.sections[1].items[0].videoUrl, null);
+});

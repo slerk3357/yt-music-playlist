@@ -17,6 +17,7 @@ APIは読み取りだけ（再生リスト一覧：50件ごとに1、チャン�
 from __future__ import annotations
 
 import argparse
+import re
 import sys
 from pathlib import Path
 
@@ -78,13 +79,16 @@ def referenced_playlist_ids(cfg: Config) -> set[str]:
 
 REVIEW_MARK = "要確認"
 REVIEW_KINDS = {"ignore_playlists": "playlist", "ignore_channels": "channel"}
+# コメントに書いた、理由になった動画のリンク（https://youtu.be/<動画ID>）
+_VIDEO_LINK = re.compile(r"\s*https://youtu\.be/([0-9A-Za-z_-]+)")
 
 
 def review_items(cfg: Config) -> list[dict]:
     """config.yaml で「# 要確認」が付いている項目（Worker の「要確認」画面に出す）。
 
     対象は ignore_playlists（未登録だった再生リスト）と ignore_channels（監視も無視もしていなかったチャンネル）。
-    [{kind: "playlist"|"channel", section, id, name, note}]。コメントを消すか項目を移せば、次の同期で一覧から消える。
+    [{kind: "playlist"|"channel", section, id, name, note, video?}]。video はコメントにある理由の動画のID。
+    コメントを消すか項目を移せば、次の同期で一覧から消える。
     """
     out = []
     for section, kind in REVIEW_KINDS.items():
@@ -97,9 +101,55 @@ def review_items(cfg: Config) -> list[dict]:
             if not isinstance(item, dict) or not first.startswith(REVIEW_MARK):
                 continue
             note = first[len(REVIEW_MARK):].strip().strip("（）()").strip()
-            out.append({"kind": kind, "section": section, "id": str(item.get("id") or ""),
-                        "name": str(item.get("name") or ""), "note": note})
+            m = _VIDEO_LINK.search(note)
+            row = {"kind": kind, "section": section, "id": str(item.get("id") or ""),
+                   "name": str(item.get("name") or ""), "note": _VIDEO_LINK.sub("", note).strip()}
+            if m:
+                row["video"] = m.group(1)
+            out.append(row)
     return out
+
+
+def add_review_links(cfg: Config, docs: dict) -> list[dict]:
+    """ignore_channels の「# 要確認」のうち、理由の曲へのリンクがないもの（前の版で追加したもの）に、
+    台帳から見つけたそのチャンネルの曲のリンクを書き足す（保存はしない）。書き足した項目を返す。"""
+    seq = cfg.doc.get("ignore_channels")
+    if not isinstance(seq, CommentedSeq):
+        return []
+    rejected = rules.fixed_playlists(cfg)["rejected"].id
+    managed = {p.id for p in rules.declared_playlists(cfg) if p.id} - rules.ignored_playlist_ids(cfg) - {rejected}
+    first_video: dict[str, tuple[str, str]] = {}
+    for pid, doc in docs.items():
+        if pid not in managed or doc.get("deleted_since"):
+            continue
+        for vid, e in (doc.get("items") or {}).items():
+            ch = e.get("channel_id")
+            if ch and e.get("status") == "present" and ch not in first_video:
+                first_video[ch] = (vid, f"「{doc.get('title')}」の「{e.get('title')}」")
+    done = []
+    for i, item in enumerate(seq):
+        toks = (seq.ca.items.get(i) or [None])[0]
+        value = getattr(toks, "value", "") or ""
+        first, sep, rest = value.partition("\n")
+        text = first.lstrip("#").strip()
+        if not isinstance(item, dict) or not text.startswith(REVIEW_MARK) or _VIDEO_LINK.search(text):
+            continue
+        hit = first_video.get(str(item.get("id") or ""))
+        if not hit:
+            continue
+        vid, where = hit
+        link = f" https://youtu.be/{vid}"
+        if text.endswith("）"):
+            body = text[:-1] + ("" if "：" in text else f"：{where}") + link + "）"
+        else:
+            body = f"{text}（{where}{link}）"
+        toks.value = "# " + body.replace("#", "＃") + sep + rest
+        done.append({"id": item.get("id"), "name": item.get("name"), "video": vid})
+    if done:
+        from .store import _plain_tree
+        cfg.raw = _plain_tree(cfg.doc)
+        cfg.dirty = True
+    return done
 
 
 def add_unknown_to_ignore(cfg: Config, playlists: list[dict], today: str | None = None) -> list[dict]:
@@ -129,7 +179,7 @@ def add_unknown_to_ignore(cfg: Config, playlists: list[dict], today: str | None 
 def add_ignored_channels(cfg: Config, found: list[dict], today: str) -> list[dict]:
     """監視も無視もしていないチャンネルを、ignore_channels の末尾に「# 要確認」付きで追加する（保存はしない）。
 
-    found は [{id, name, where}]（where は見つけた場所。コメントに書く）。追加したものを返す。
+    found は [{id, name, where, video}]（where は見つけた場所、video はその動画ID。どちらもコメントに書く）。追加したものを返す。
     監視したいチャンネルは、利用者が3分類（top_favorites・favorites・occasional）に移す。
     """
     from .store import _plain_tree
@@ -144,7 +194,8 @@ def add_ignored_channels(cfg: Config, found: list[dict], today: str) -> list[dic
         m = CommentedMap([("id", dq(f["id"])), ("name", dq(f.get("name") or f["id"]))])
         m.fa.set_flow_style()
         seq.append(m)
-        note = f"要確認（{today} 自動追加：{f.get('where')}）" if f.get("where") else f"要確認（{today} 自動追加）"
+        link = f" https://youtu.be/{f['video']}" if f.get("video") else ""
+        note = f"要確認（{today} 自動追加：{f.get('where')}{link}）" if f.get("where") else f"要確認（{today} 自動追加{link}）"
         seq.yaml_add_eol_comment(note.replace("#", "＃"), len(seq) - 1, column=0)
     cfg.raw = _plain_tree(cfg.doc)
     cfg.dirty = True

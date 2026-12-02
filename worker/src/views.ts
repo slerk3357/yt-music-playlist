@@ -13,7 +13,7 @@ export type Suggestions = {
   // 「別の再生リストに追加」で選べる追加先（管理している再生リスト。未仕分け・却下は除く）
   destinations?: { id: string; name: string }[];
 };
-export type ReviewItem = { kind: string; id: string; name?: string; note?: string; section?: string };
+export type ReviewItem = { kind: string; id: string; name?: string; note?: string; section?: string; video?: string };
 export type Review = { version: number; generated_at: string | null; items: ReviewItem[] };
 export type MixIndex = {
   generated_at?: string | null;
@@ -185,6 +185,8 @@ export function reviewView(review: Review) {
       kind, title: k.title, about: k.about, todo: k.todo,
       items: items.filter((it) => it.kind === kind).map((it) => ({
         id: it.id, name: it.name || it.id, note: it.note || "", url: k.link(it.id),
+        // 理由になった曲（config.yaml のコメントにあるリンク）
+        videoUrl: it.video ? `https://youtu.be/${encodeURIComponent(it.video)}` : null,
       })),
     })).filter((s) => s.items.length),
   };

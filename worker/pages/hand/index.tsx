@@ -10,7 +10,7 @@ export default function Hand({ generatedAt, total, groups }: Props) {
   return (
     <>
       <PageHeader title="手で追加してほしい曲">
-        {total} 曲（{asOf(generatedAt)}）。その日の YouTube API の使用量（クォータ）が足りなかったため、システムが入れる代わりに、まとめて保存してほしい曲です。
+        {total} 曲{asOf(generatedAt)}。その日の YouTube API の使用量（クォータ）が足りなかったため、システムが入れる代わりに、まとめて保存してほしい曲です。
       </PageHeader>
       <Card className="mb-6">
         <CardContent>

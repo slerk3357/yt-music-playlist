@@ -1,5 +1,5 @@
 // 要確認：config.yaml で「# 要確認」が付いている項目（同期が data/mix/review.json に書き出したもの）
-import { ExternalLink } from 'lucide-react';
+import { ExternalLink, PlayCircle } from 'lucide-react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../src/components/ui/card';
 import { PageHeader, asOf } from '../src/components/page-header';
 import type { Props } from './review.server';
@@ -8,7 +8,7 @@ export default function Review({ generatedAt, total, sections }: Props) {
   return (
     <>
       <PageHeader title="要確認">
-        {total} 件（{asOf(generatedAt)}）。config.yaml で「# 要確認」が付いている項目です。コメントを消すか項目を移すと、次の同期のあとにこの一覧から消えます。
+        {total} 件{asOf(generatedAt)}。config.yaml で「# 要確認」が付いている項目です。コメントを消すか項目を移すと、次の同期のあとにこの一覧から消えます。
       </PageHeader>
       <div className="space-y-6">
         {sections.length ? (
@@ -33,10 +33,15 @@ export default function Review({ generatedAt, total, sections }: Props) {
                       <a href={it.url} className="inline-flex items-center gap-1 font-medium hover:underline">
                         {it.name} <ExternalLink className="size-3" />
                       </a>
-                      <p className="text-muted-foreground text-xs">
+                      <p className="text-muted-foreground text-xs [overflow-wrap:anywhere]">
                         <code>{it.id}</code>
                         {it.note ? `・${it.note}` : ''}
                       </p>
+                      {it.videoUrl && (
+                        <a href={it.videoUrl} className="mt-1 inline-flex items-center gap-1 text-sm underline-offset-4 hover:underline">
+                          <PlayCircle className="size-4" />理由の曲を YouTube で開く
+                        </a>
+                      )}
                     </li>
                   ))}
                 </ul>
