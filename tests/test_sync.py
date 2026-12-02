@@ -971,3 +971,45 @@ def test_remote_uses_github_oidc(tmp_path, monkeypatch):
                     ("https://mix.example.workers.dev/api/sync/ack", "Bearer tok2", "cid.access")]
     monkeypatch.delenv("ACTIONS_ID_TOKEN_REQUEST_URL", raising=False)
     assert dmod.Remote.from_env() is None          # GitHub Actions の外では使わない
+
+
+def test_suggestion_excluded_by_new_config_words_is_auto_rejected(tmp_path):
+    """提案していた曲が、設定に足した誤判定語（ignore_words）・除外語（exclude_keywords）で候補から外れたら、自動で却下にする。
+    あとで設定を戻しても、その提案先には再び提案しない。"""
+    import json
+    yt = setup(tmp_path)
+    yt.v["s9"] = V("s9", "【cover】星の歌い手 / ボブ", B, "01-03", cat="24", desc="原曲: 作者X")
+    run(yt=yt, now=day(1, 10), remote=None, **kw(tmp_path))
+    run(yt=yt, now=day(1, 11), remote=None, **kw(tmp_path))
+    sug = lambda: {(g["name"], it["id"]) for g in json.loads(
+        (tmp_path / "data/mix/suggestions.json").read_text(encoding="utf-8"))["groups"] for it in g["items"]}
+    assert ("星の歌", "s9") in sug()
+    cfg_path = tmp_path / "config.yaml"
+    base = cfg_path.read_text(encoding="utf-8")
+    cfg_path.write_text(base.replace('    aliases: ["星の歌", "Hoshi no Uta"]',
+                                     '    aliases: ["星の歌", "Hoshi no Uta"]\n    ignore_words: ["星の歌い手"]'), encoding="utf-8")
+    text = run(yt=yt, now=day(1, 12), remote=None, **kw(tmp_path))
+    assert "自動で却下にした曲" in text and "星の歌い手" in text
+    assert ("星の歌", "s9") not in sug()
+    from ytpl.decisions import Decisions
+    d = Decisions(tmp_path / "data/decisions.yaml")
+    rec = next(r for r in d.records.values() if r["video"] == "s9")
+    assert rec["action"] == "reject" and rec["by"] == "config"
+    # 設定を戻しても、もう提案しない
+    cfg_path.write_text(base, encoding="utf-8")
+    run(yt=yt, now=day(1, 13), remote=None, **kw(tmp_path))
+    assert ("星の歌", "s9") not in sug()
+
+
+def test_promoted_playlist_is_created_before_any_insert(tmp_path):
+    """昇格で新しく要る再生リストは、読み取りのあと、曲の追加より先に作る。"""
+    yt = setup(tmp_path)
+    calls = []
+    orig_create, orig_add = yt.create_playlist, yt.add_item
+    yt.create_playlist = lambda title, privacy: (calls.append(("create", title)), orig_create(title, privacy))[1]
+    yt.add_item = lambda pid, vid: (calls.append(("add", vid)), orig_add(pid, vid))[1]
+    run(yt=yt, now=day(1, 10), remote=None, **kw(tmp_path))
+    names = [c[1] for c in calls]
+    assert ("create", "夜の曲") in calls
+    first_add = next(i for i, c in enumerate(calls) if c[0] == "add")
+    assert names.index("夜の曲") < first_add

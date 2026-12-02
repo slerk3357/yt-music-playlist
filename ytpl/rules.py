@@ -930,3 +930,31 @@ def promotion_candidates(cfg: Config, misc_entries: list[dict], idx: Index, role
         if count >= int(p["min_versions"]):
             out.append({"name": name, "aliases": [name], "versions": count})
     return out
+
+
+def target_words(cfg: Config, key: str) -> list[str]:
+    """提案先（Target の key）から外す手がかりになる語：その曲・チャンネル項目の exclude_keywords と ignore_words。
+    設定にこの語を足したことで提案から外れた曲を、自動で「却下」にするために使う（sync の 8c）。"""
+    parts = key.split(":")
+    try:
+        if parts[0] == "song":
+            s = cfg.songs()[int(parts[1])]
+            return list(s.get("exclude_keywords") or []) + list(s.get("ignore_words") or [])
+        e = cfg.list(parts[1])[int(parts[2])]
+    except (IndexError, ValueError):
+        return []
+    words = list(e.get("ignore_words") or [])
+    if parts[0] == "other":
+        words += list((e.get("other") or {}).get("exclude_keywords") or [])
+    elif parts[0] == "special":
+        try:
+            words += list((e.get("specials") or [])[int(parts[3])].get("exclude_keywords") or [])
+        except (IndexError, ValueError):
+            pass
+    return words
+
+
+def mentions_word(text: str, words) -> bool:
+    """正規化した文字列で、どれかの語を含むか（全角・半角や記号の違いは問わない）。"""
+    t = nz(text or "")
+    return any(k and k in t for k in (nz(w) for w in words or []))

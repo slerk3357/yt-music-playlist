@@ -8,6 +8,7 @@ ruamel.yaml の round-trip によりコメント・クオート・並び順は�
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import sys
 from datetime import date, datetime, timedelta, timezone
@@ -559,6 +560,13 @@ def run(config_path="config.yaml", data_dir="data", report_path="reports/latest.
                              "promoted_at": today, "promoted_versions": c["versions"]})
             rep.add("お気に入りの曲に昇格", f"{c['name']}（{c['versions']} 曲）")
     promoted_keys = {f"song:{i}" for i in range(n_songs, len(cfg.songs()))}
+    # 5b. 昇格で新しく要る再生リストは、ほかの書き込み（曲の追加）より先に作る（読み取りのあとの最優先）
+    if promoted_keys and not quota_hit:
+        try:
+            create_missing_playlists(cfg, yt, playlists, alive, ledger, rep, dry_run)
+        except QuotaExceeded as e:
+            quota_hit = True
+            rep.add("警告", f"昇格した曲の再生リストの作成中にクォータ上限に達しました: {e}")
 
     # 6. 振り分け先を計算
     targets = rules.build_targets(cfg, idx, roles, handles_of(state))
@@ -734,7 +742,7 @@ def run(config_path="config.yaml", data_dir="data", report_path="reports/latest.
             for pl, vid, r in plan:
                 pid = pids.get(pl.key)
                 if not pid:
-                    # ここで作るのは昇格した曲の再生リストだけ（ほかは 0. で作成済み）
+                    # 昇格した曲の再生リストは 5b. で作成済み。ここは dry_run の予定表示と、念のための作り直し
                     if not pl.creatable or pl.id:
                         continue
                     if dry_run:
@@ -833,6 +841,40 @@ def run(config_path="config.yaml", data_dir="data", report_path="reports/latest.
             note = f"理由: {it['reason']}" + (f" / 今入っている: {'、'.join(it['in'])}" if it["in"] else "")
             rep.add("ほかの再生リストへの追加の提案（ミックスAPIの「追加の提案」の画面で追加・却下を選べます）",
                     f"{g['name']} ← {it['title']} / {it['channel']} (https://youtu.be/{it['id']}) — {note}")
+
+    # 8c. 前回まで提案していた曲のうち、設定に足した除外語（exclude_keywords）・誤判定語（ignore_words）で
+    #     提案先の候補から外れたものは、自動で「却下」にする（設定を戻しても、その提案先には再び提案しない）
+    if not dry_run:
+        prev_path = data / "mix" / "suggestions.json"
+        try:
+            prev = json.loads(prev_path.read_text(encoding="utf-8")) if prev_path.exists() else {}
+        except ValueError:
+            prev = {}
+        now_s = now.isoformat(timespec="seconds")
+        tg_by_pid = {pids[tg.pl.key]: tg for tg in targets if pids.get(tg.pl.key)}
+        for g in prev.get("groups") or []:
+            tg = tg_by_pid.get(g.get("id"))
+            if not tg:
+                continue
+            words = rules.target_words(cfg, tg.pl.key)
+            if not words:
+                continue
+            for it in g.get("items") or []:
+                vid = it.get("id")
+                if not vid or vid in tg.cand or vid in tg.auto:
+                    continue   # まだ候補（今回出していないのは、決定済み・追加済みなど別の理由）
+                if ledger.status(g["id"], vid) is not None or decisions.blocks_suggestion(g["id"], vid):
+                    continue
+                v = catalog.get(vid) or {}
+                text = f"{v.get('title') or it.get('title') or ''}\n{v.get('description') or ''}"
+                hit = [w for w in words if rules.mentions_word(text, [w])]
+                if not hit:
+                    continue
+                decisions.auto_reject(g["id"], vid, now_s, target_name=tg.pl.name, title=v.get("title") or it.get("title"),
+                                      channel=v.get("channel_title") or it.get("channel"),
+                                      reason=f"設定の除外語・誤判定語（{'、'.join(hit)}）で提案から外れたため")
+                rep.add("設定の変更で提案から外れたため、自動で却下にした曲",
+                        f"{tg.pl.name} ← {_label(catalog.get(vid), vid)}（{'、'.join(hit)}）")
 
     # 9. すでに再生リスト内にある重複（自動では消さず、レポートのみ）
     if cfg.section("dedupe")["enabled"]:

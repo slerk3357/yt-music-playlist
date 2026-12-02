@@ -16,6 +16,10 @@ type Item = Group['items'][number];
 type State = { action: string; label: string; fixed: boolean; dest?: string | null; busy?: boolean; error?: string };
 type Dest = Props['destinations'][number];
 
+// 長い再生リスト名・曲名でも、画面の幅を超えずに折り返す（ボタンとバッジは既定では折り返さないため）
+const WRAP = 'h-auto min-h-8 max-w-full py-1.5 whitespace-normal text-left [overflow-wrap:anywhere]';
+const BADGE_WRAP = 'max-w-full whitespace-normal text-left [overflow-wrap:anywhere]';
+
 const decided = (s: State) => !!s.action && s.action !== 'none';
 
 async function send(target: string, video: string, action: string, dest?: string) {
@@ -51,7 +55,7 @@ function ItemRow({ g, it, misc, dests, state, onChange, hidden }: {
     <li className={`flex flex-col gap-3 py-4 sm:flex-row ${decided(state) ? 'opacity-60' : ''}`}>
       <VideoThumb id={it.id} title={it.title} />
       <div className="min-w-0 flex-1 space-y-1.5">
-        <a href={`https://youtu.be/${encodeURIComponent(it.id)}`} className="line-clamp-2 font-medium hover:underline">
+        <a href={`https://youtu.be/${encodeURIComponent(it.id)}`} className="line-clamp-2 font-medium [overflow-wrap:anywhere] hover:underline">
           {it.title}
         </a>
         <p className="text-muted-foreground text-xs">
@@ -59,17 +63,17 @@ function ItemRow({ g, it, misc, dests, state, onChange, hidden }: {
           {it.date ? `・${it.date}` : ''}
         </p>
         <div className="flex flex-wrap gap-1">
-          <Badge variant="secondary">{it.reason}</Badge>
-          {it.in.length > 0 && <Badge variant="outline">今入っている: {it.in.join('、')}</Badge>}
-          {it.others.length > 0 && <Badge variant="outline">ほかの提案先: {it.others.join('、')}</Badge>}
+          <Badge variant="secondary" className={BADGE_WRAP}>{it.reason}</Badge>
+          {it.in.length > 0 && <Badge variant="outline" className={BADGE_WRAP}>今入っている: {it.in.join('、')}</Badge>}
+          {it.others.length > 0 && <Badge variant="outline" className={BADGE_WRAP}>ほかの提案先: {it.others.join('、')}</Badge>}
         </div>
         {it.canDecide && (
           <div className="flex flex-wrap items-center gap-2 pt-1">
-            <Button size="sm" disabled={off || state.action === 'add'} onClick={() => decide('add')}>
+            <Button size="sm" className={WRAP} disabled={off || state.action === 'add'} onClick={() => decide('add')}>
               <Check />「{g.name}」に追加
             </Button>
             {it.canMisc && misc && (
-              <Button size="sm" variant="secondary" disabled={off || state.action === 'misc'} onClick={() => decide('misc')}>
+              <Button size="sm" variant="secondary" className={WRAP} disabled={off || state.action === 'misc'} onClick={() => decide('misc')}>
                 <ListPlus />「{misc.name}」に追加
               </Button>
             )}
@@ -77,13 +81,13 @@ function ItemRow({ g, it, misc, dests, state, onChange, hidden }: {
               <X />却下
             </Button>
             {choices.length > 0 && (
-              <span className="flex items-center gap-1">
+              <span className="flex max-w-full min-w-0 items-center gap-1">
                 <NativeSelect
                   value={dest}
                   onChange={(e) => setDest(e.target.value)}
                   disabled={off}
                   aria-label="別の再生リストに追加"
-                  className="w-44"
+                  className="w-44 min-w-0 shrink"
                 >
                   <option value="">別の再生リストへ…</option>
                   {choices.map((d) => (
@@ -125,7 +129,7 @@ function GroupCard({ g, misc, dests, hide }: { g: Group; misc: Props['misc']; de
   return (
     <Card id={`g${g.n}`} className="scroll-mt-16">
       <CardHeader>
-        <CardTitle className="flex flex-wrap items-center gap-2">
+        <CardTitle className="flex flex-wrap items-center gap-2 [overflow-wrap:anywhere]">
           提案先: {g.name}
           <Badge variant={left ? 'default' : 'secondary'}>未決定 {left} / {g.items.length} 曲</Badge>
         </CardTitle>
@@ -143,11 +147,11 @@ function GroupCard({ g, misc, dests, hide }: { g: Group; misc: Props['misc']; de
             {g.opens.map((o) => {
               const range = g.opens.length > 1 ? `（${o.from}〜${o.to}曲目）` : '';
               return (
-                <span key={o.youtube} className="flex flex-wrap gap-2">
-                  <Button asChild size="sm" variant="outline">
+                <span key={o.youtube} className="flex max-w-full flex-wrap gap-2">
+                  <Button asChild size="sm" variant="outline" className={WRAP}>
                     <a href={o.youtube}>まとめて YouTube で開く{range}</a>
                   </Button>
-                  <Button asChild size="sm" variant="outline">
+                  <Button asChild size="sm" variant="outline" className={WRAP}>
                     <a href={o.music}>YouTube Music で開く{range}</a>
                   </Button>
                 </span>
@@ -207,7 +211,7 @@ export default function Suggestions({ generatedAt, total, canDecide, misc, desti
       {groups.length > 1 && (
         <nav className="mb-6 flex flex-wrap gap-2">
           {groups.map((g) => (
-            <Button key={g.n} asChild size="sm" variant="secondary">
+            <Button key={g.n} asChild size="sm" variant="secondary" className={WRAP}>
               <a href={`#g${g.n}`}>
                 {g.name}（{g.items.length}）
               </a>

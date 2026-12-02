@@ -160,6 +160,16 @@ class Decisions:
     def pending_rejects(self) -> list[dict]:
         return [r for r in self.records.values() if r.get("action") == "reject" and not r.get("applied_at")]
 
+    def auto_reject(self, target: str, video: str, at: str, *, target_name=None, title=None, channel=None,
+                    reason: str = "") -> dict:
+        """設定の変更で提案から外れた曲を「却下」として手元に記録する（Worker には送らない。画面の提案からはもう消えている）。
+        あとで設定を戻しても、その提案先には再び提案しない。"""
+        rec = {k: v for k, v in {"target": target, "target_name": target_name, "video": video, "title": title,
+                                  "channel": channel, "action": "reject", "decided_at": at, "by": "config",
+                                  "applied_at": at, "result": "recorded", "error": reason or None}.items() if v is not None}
+        self.records[(target, video)] = rec
+        return rec
+
     def mark(self, rec: dict, result: str, at: str, error: str | None = None) -> None:
         rec["applied_at"], rec["result"] = at, result
         if error:
