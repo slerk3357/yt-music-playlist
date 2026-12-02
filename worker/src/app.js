@@ -149,15 +149,19 @@ export async function decideRoute(c) {
     return json({ error: "JSON で送ってください" }, 415);
   }
   const body = await c.req.json().catch(() => null);
-  const { target, video, action } = body || {};
-  if (!ACTIONS.includes(action)) return json({ error: "action は add / misc / reject / none のどれかです" }, 400);
+  const { target, video, action, dest } = body || {};
+  if (!ACTIONS.includes(action)) return json({ error: "action は add / misc / other / reject / none のどれかです" }, 400);
   if (action === "misc" && !(sug.misc && sug.misc.id)) return json({ error: "「その他の曲」の再生リストがありません" }, 400);
+  // 「別の再生リストに追加」：追加先は、同期が書き出した管理対象の再生リスト（destinations）のどれか。提案先そのものは選べない
+  const destPl = action === "other" ? (sug.destinations || []).find((d) => d.id === dest && d.id !== target) : null;
+  if (action === "other" && !destPl) return json({ error: "追加先の再生リストが正しくありません" }, 400);
   // 今の提案に含まれている曲と提案先だけを受け付ける
   const g = sugIndex.get(String(target || ""));
   const it = g?.items.get(String(video || ""));
   if (!it) return json({ error: "この曲は今の提案にありません（ページを読み込み直してください）" }, 404);
   const r = await log.decide(target, video, action, {
     target_name: g.group.name, title: it.title ?? null, channel: it.channel ?? null, by: c.get("email") || null,
+    ...(destPl ? { dest: destPl.id, dest_name: destPl.name } : {}),
   });
   if (!r.ok) return json({ error: r.error, record: r.record ?? null, label: stateLabel(r.record) }, r.status);
   return json({ record: r.record, label: stateLabel(r.record) });

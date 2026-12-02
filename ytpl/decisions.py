@@ -27,8 +27,9 @@ from pathlib import Path
 from .store import _plain, dump_yaml, load_yaml
 
 APPLIED_FIELDS = ("applied_at", "result", "error")
-# 再生リストに入れる決定。add：提案先に追加 / misc：提案先ではなく「その他の曲」に追加（その提案先にはもう提案しない）
-ADD_ACTIONS = ("add", "misc")
+# 再生リストに入れる決定。add：提案先に追加 / misc：提案先ではなく「その他の曲」に追加 /
+# other：提案先ではなく、選んだ別の再生リスト（dest）に追加。misc と other は、もとの提案先にはもう提案しない
+ADD_ACTIONS = ("add", "misc", "other")
 
 
 class RemoteError(Exception):
@@ -144,7 +145,7 @@ class Decisions:
                 if mine == {**mine, **r}:
                     continue
             new = {x: r.get(x) for x in ("target", "target_name", "video", "title", "channel", "action",
-                                           "decided_at", "by") if r.get(x) is not None}
+                                           "dest", "dest_name", "decided_at", "by") if r.get(x) is not None}
             for f in APPLIED_FIELDS:
                 if r.get(f):
                     new[f] = r[f]
@@ -153,7 +154,7 @@ class Decisions:
         return n
 
     def pending_adds(self) -> list[dict]:
-        """まだ反映していない「追加」と「その他の曲に追加」（action が misc）。"""
+        """まだ反映していない「追加」「その他の曲に追加」（misc）「別の再生リストに追加」（other）。"""
         return [r for r in self.records.values() if r.get("action") in ADD_ACTIONS and not r.get("applied_at")]
 
     def pending_rejects(self) -> list[dict]:

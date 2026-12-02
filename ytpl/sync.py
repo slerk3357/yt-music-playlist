@@ -46,7 +46,7 @@ def _label(v: dict | None, vid: str) -> str:
 
 
 def write_suggestions(md_path: Path, json_path: Path, suggestions: dict, now: datetime, misc: dict | None = None,
-                      hand: list | None = None) -> None:
+                      hand: list | None = None, destinations: list | None = None) -> None:
     """追加の提案を、読む用（Markdown）と Worker 用（JSON）に書き出す。"""
     import json
 
@@ -54,7 +54,7 @@ def write_suggestions(md_path: Path, json_path: Path, suggestions: dict, now: da
     body = [f"# 追加の提案 {now:%Y-%m-%d %H:%M} JST", "",
             "すでに別の再生リストに入っている曲や、お気に入りの曲の確認候補のうち、"
             "まだ入れていない（消してもいない）ものです。自動では追加しません。",
-            "ミックスAPI（Worker）の「追加の提案」の画面で、曲ごとに「追加」「その他の曲に追加」「却下」を選んでください。"
+            "ミックスAPI（Worker）の「追加の提案」の画面で、曲ごとに「追加」「その他の曲に追加」「別の再生リストへ追加」「却下」を選んでください。"
             "追加にした曲は次回の同期で再生リストに入り、却下にした曲はその提案先にはもう提案しません"
             "（どちらも選ばなかった曲は、次回も提案されます）。", ""]
     for g in groups:
@@ -70,6 +70,7 @@ def write_suggestions(md_path: Path, json_path: Path, suggestions: dict, now: da
     out = {"version": 1, "generated_at": now.isoformat(timespec="seconds"), "groups": groups}
     lines = ["{", f'  "version": 1,', f'  "generated_at": {json.dumps(out["generated_at"])},',
              f'  "misc": {json.dumps(misc, ensure_ascii=False)},',
+             f'  "destinations": {json.dumps(destinations or [], ensure_ascii=False, separators=(",", ":"))},',
              f'  "hand": {json.dumps(hand or [], ensure_ascii=False, separators=(",", ":"))},', '  "groups": [']
     gs = [json.dumps(g, ensure_ascii=False, separators=(",", ":")) for g in groups]
     lines += [f"    {g}{',' if n < len(gs) - 1 else ''}" for n, g in enumerate(gs)]
@@ -375,6 +376,7 @@ def run(config_path="config.yaml", data_dir="data", report_path="reports/latest.
     playlists: list[dict] = []
     unsorted_add: set[str] = set()
     suggestions: dict[str, dict] = {}   # 提案先の key -> {"name", "id", "items": [...]}
+    destinations: list[dict] = []       # 「別の再生リストに追加」で選べる追加先 [{"id", "name"}]
 
     def resolve(pl: rules.PL) -> str | None:
         """再生リストIDを決める（名前では探さない）。"""
@@ -406,7 +408,8 @@ def run(config_path="config.yaml", data_dir="data", report_path="reports/latest.
             if not create_only:
                 misc = {"id": pids["misc"], "name": fixed["misc"].name} if pids.get("misc") else None
                 write_suggestions(rp.with_name("suggestions.md"), data / "mix" / "suggestions.json",
-                                  suggestions, now, misc=misc, hand=list(hand_groups.values()))
+                                  suggestions, now, misc=misc, hand=list(hand_groups.values()),
+                                  destinations=destinations)
         if os.environ.get("GITHUB_STEP_SUMMARY"):
             with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as f:
                 f.write(text + "\n")
@@ -621,6 +624,11 @@ def run(config_path="config.yaml", data_dir="data", report_path="reports/latest.
     planned = {(pl.key, vid) for _, _, pl, vid in plan_items}
     decided: dict[tuple[str, str], dict] = {}
     misc_pl, misc_pid = fixed["misc"], pids.get("misc")
+    # 「別の再生リストに追加」の追加先：管理している再生リスト（提案先になりうるもの＋「その他の曲」）。未仕分け・却下・管理外は除く
+    dest_pls = dict(by_pid)
+    if misc_pid and misc_pid not in ignored:
+        dest_pls[misc_pid] = misc_pl
+    destinations[:] = sorted(({"id": p, "name": pl.name} for p, pl in dest_pls.items()), key=lambda d: d["name"])
     for rec in decisions.pending_adds():
         pid, vid = rec["target"], rec["video"]
         pl = by_pid.get(pid)
@@ -642,6 +650,15 @@ def run(config_path="config.yaml", data_dir="data", report_path="reports/latest.
                 rep.add("提案から追加できなかった曲", f"{misc_pl.name} ← {rec.get('title') or vid}: 再生リストがありません")
                 continue
             pl, pid = misc_pl, misc_pid
+        elif rec.get("action") == "other":
+            # 「別の再生リストに追加」：選んだ再生リストに入れる（管理している再生リストだけ）
+            dest = rec.get("dest")
+            if dest not in dest_pls or dest == pid:
+                if not dry_run:
+                    decisions.mark(rec, "invalid", now.isoformat(timespec="seconds"), "追加先が管理対象の再生リストではありません")
+                rep.add("提案から追加できなかった曲", f"{rec.get('dest_name') or dest} ← {rec.get('title') or vid}: 追加先が管理対象ではありません")
+                continue
+            pl, pid = dest_pls[dest], dest
         if ledger.status(pid, vid) == "present":
             if not dry_run:
                 hand_done = (ledger.entry(pid, vid) or {}).get("hand_done")

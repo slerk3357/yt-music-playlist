@@ -554,3 +554,25 @@ test("Access の JWT（Cf-Access-Jwt-Assertion）で、ログインした人と�
   assert.equal(await page(await accessJwt({ email: "me@gmail.com", iss: "https://evil.example.com" }), env2), 403);
   assert.equal(await page(await accessJwt({ email: "me@gmail.com", aud: ["other-app"] }), env2), 403);
 });
+
+test("別の再生リストに追加：追加先は destinations のどれか（提案先そのものは不可）。記録と表示に追加先が入る", async () => {
+  setupWorld();
+  const env = { ...ENV, DECISIONS: fakeNamespace() };
+  const sug = { ...SUG2, destinations: [{ id: "PLother", name: "その他A" }, { id: "PLnight", name: "夜の曲" }] };
+  const w = createHandler(INDEX_DATA, sug);
+  const decide = async (body) => w.fetch(post("/api/decide", { target: "PLother", video: VID(1), ...body }), env, CTX);
+  assert.equal((await decide({ action: "other" })).status, 400);                         // 追加先なし
+  assert.equal((await decide({ action: "other", dest: "PLunknown" })).status, 400);      // 一覧にない
+  assert.equal((await decide({ action: "other", dest: "PLother" })).status, 400);        // 提案先そのもの
+  const r = await (await decide({ action: "other", dest: "PLnight" })).json();
+  assert.equal(r.record.action, "other");
+  assert.equal(r.record.dest, "PLnight");
+  assert.equal(r.record.dest_name, "夜の曲");
+  assert.equal(r.label, "「夜の曲」に追加予定（次回の同期で反映）");
+  const v = await props(w, "/suggestions", env);
+  assert.deepEqual(v.destinations, sug.destinations);
+  assert.equal(v.groups[0].items[0].dest, "PLnight");
+  // 別の決定に変えたら追加先は消える
+  const r2 = await (await decide({ action: "add" })).json();
+  assert.equal(r2.record.dest, null);
+});

@@ -10,6 +10,8 @@ export type HandGroup = { name: string; id: string; items: { id: string; title?:
 export type Suggestions = {
   version: number; generated_at: string | null; groups: SugGroup[]; hand: HandGroup[];
   misc: { id: string; name: string } | null;
+  // 「別の再生リストに追加」で選べる追加先（管理している再生リスト。未仕分け・却下は除く）
+  destinations?: { id: string; name: string }[];
 };
 export type ReviewItem = { kind: string; id: string; name?: string; note?: string; section?: string };
 export type Review = { version: number; generated_at: string | null; items: ReviewItem[] };
@@ -27,10 +29,12 @@ export type Catalog = {
   channels: string[];
   videos: { id: string; t: string; c: number; p: number[] }[];
 };
-export type DecisionRecord = { target: string; video: string; action: string; applied_at?: string | null; [k: string]: unknown };
+export type DecisionRecord = {
+  target: string; video: string; action: string; applied_at?: string | null; dest?: string | null; [k: string]: unknown;
+};
 export type Decisions = Map<string, DecisionRecord>;
 
-export const EMPTY_SUGGESTIONS: Suggestions = { version: 1, generated_at: null, groups: [], hand: [], misc: null };
+export const EMPTY_SUGGESTIONS: Suggestions = { version: 1, generated_at: null, groups: [], hand: [], misc: null, destinations: [] };
 export const EMPTY_REVIEW: Review = { version: 1, generated_at: null, items: [] };
 
 /** 提案先の再生リストID -> {group, n, items: Map(動画ID -> 提案)} */
@@ -103,6 +107,7 @@ export function suggestionsView(sug: Suggestions, decisions: Decisions | null) {
     total: count(groups),
     canDecide: !!decisions,
     misc,
+    destinations: (sug.destinations || []).map((d) => ({ id: d.id, name: d.name })),
     groups: groups.map((g, n) => ({
       n,
       id: g.id || null,
@@ -122,6 +127,7 @@ export function suggestionsView(sug: Suggestions, decisions: Decisions | null) {
           in: it.in || [],
           others: (targetsOf.get(it.id) || []).filter((x) => x !== g.name),
           action: rec?.action || "",
+          dest: rec?.action === "other" ? rec.dest || null : null,
           fixed: isFixed(rec),
           label: stateLabel(rec),
           canDecide: !!(g.id && decisions),

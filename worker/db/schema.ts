@@ -10,7 +10,9 @@ export const decisions = sqliteTable(
     targetName: text('target_name'),
     title: text('title'),
     channel: text('channel'),
-    action: text('action').notNull(), // add / misc / reject / none
+    action: text('action').notNull(), // add / misc / other / reject / none
+    dest: text('dest'), // action が other のときの追加先の再生リストID
+    destName: text('dest_name'),
     decidedAt: text('decided_at').notNull(),
     by: text('by'),
     appliedAt: text('applied_at'),

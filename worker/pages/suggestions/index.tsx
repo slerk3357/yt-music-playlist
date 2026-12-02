@@ -1,10 +1,11 @@
 // 追加の提案：曲ごとに再生して確かめ、追加・その他の曲に追加・却下を選ぶ（/api/decide に送る）
-import { Check, ExternalLink, ListPlus, Undo2, X } from 'lucide-react';
+import { Check, CornerUpRight, ExternalLink, ListPlus, Undo2, X } from 'lucide-react';
 import { useState } from 'react';
 import { Alert, AlertDescription, AlertTitle } from '../../src/components/ui/alert';
 import { Badge } from '../../src/components/ui/badge';
 import { Button } from '../../src/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../../src/components/ui/card';
+import { NativeSelect } from '../../src/components/ui/native-select';
 import { Switch } from '../../src/components/ui/switch';
 import { PageHeader, asOf } from '../../src/components/page-header';
 import { VideoThumb } from '../../src/components/video-thumb';
@@ -12,31 +13,35 @@ import type { Props } from './index.server';
 
 type Group = Props['groups'][number];
 type Item = Group['items'][number];
-type State = { action: string; label: string; fixed: boolean; busy?: boolean; error?: string };
+type State = { action: string; label: string; fixed: boolean; dest?: string | null; busy?: boolean; error?: string };
+type Dest = Props['destinations'][number];
 
 const decided = (s: State) => !!s.action && s.action !== 'none';
 
-async function send(target: string, video: string, action: string) {
+async function send(target: string, video: string, action: string, dest?: string) {
   const res = await fetch('/api/decide', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     credentials: 'same-origin',
-    body: JSON.stringify({ target, video, action }),
+    body: JSON.stringify({ target, video, action, ...(dest ? { dest } : {}) }),
   });
-  const r = (await res.json().catch(() => ({}))) as { error?: string; record?: { action: string } | null; label?: string };
+  const r = (await res.json().catch(() => ({}))) as { error?: string; record?: { action: string; dest?: string | null } | null; label?: string };
   if (!res.ok) throw new Error(r.error || String(res.status));
   return { record: r.record ?? null, label: r.label ?? '' };
 }
 
-function ItemRow({ g, it, misc, state, onChange, hidden }: {
-  g: Group; it: Item; misc: Props['misc']; state: State; onChange: (s: State) => void; hidden: boolean;
+function ItemRow({ g, it, misc, dests, state, onChange, hidden }: {
+  g: Group; it: Item; misc: Props['misc']; dests: Dest[]; state: State; onChange: (s: State) => void; hidden: boolean;
 }) {
+  // 「別の再生リストに追加」の候補：提案先・「その他の曲」（専用のボタンがある）・すでに入っている再生リストは除く
+  const choices = dests.filter((d) => d.id !== g.id && d.id !== misc?.id && !it.in.includes(d.name));
+  const [dest, setDest] = useState('');
   if (hidden) return null;
-  const decide = async (action: string) => {
+  const decide = async (action: string, to?: string) => {
     onChange({ ...state, busy: true, error: undefined });
     try {
-      const r = await send(g.id!, it.id, action);
-      onChange({ action: r.record?.action ?? 'none', label: r.label, fixed: state.fixed });
+      const r = await send(g.id!, it.id, action, to);
+      onChange({ action: r.record?.action ?? 'none', label: r.label, fixed: state.fixed, dest: r.record?.dest ?? null });
     } catch (e) {
       onChange({ ...state, busy: false, error: `送信できませんでした: ${(e as Error).message}` });
     }
@@ -71,6 +76,32 @@ function ItemRow({ g, it, misc, state, onChange, hidden }: {
             <Button size="sm" variant="outline" disabled={off || state.action === 'reject'} onClick={() => decide('reject')}>
               <X />却下
             </Button>
+            {choices.length > 0 && (
+              <span className="flex items-center gap-1">
+                <NativeSelect
+                  value={dest}
+                  onChange={(e) => setDest(e.target.value)}
+                  disabled={off}
+                  aria-label="別の再生リストに追加"
+                  className="w-44"
+                >
+                  <option value="">別の再生リストへ…</option>
+                  {choices.map((d) => (
+                    <option key={d.id} value={d.id}>
+                      {d.name}
+                    </option>
+                  ))}
+                </NativeSelect>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  disabled={off || !dest || (state.action === 'other' && state.dest === dest)}
+                  onClick={() => decide('other', dest)}
+                >
+                  <CornerUpRight />追加
+                </Button>
+              </span>
+            )}
             {decided(state) && !state.fixed && (
               <Button size="sm" variant="ghost" disabled={state.busy} onClick={() => decide('none')}>
                 <Undo2 />取り消し
@@ -86,9 +117,9 @@ function ItemRow({ g, it, misc, state, onChange, hidden }: {
   );
 }
 
-function GroupCard({ g, misc, hide }: { g: Group; misc: Props['misc']; hide: boolean }) {
+function GroupCard({ g, misc, dests, hide }: { g: Group; misc: Props['misc']; dests: Dest[]; hide: boolean }) {
   const [states, setStates] = useState<Record<string, State>>(() =>
-    Object.fromEntries(g.items.map((it) => [it.id, { action: it.action, label: it.label, fixed: it.fixed }])),
+    Object.fromEntries(g.items.map((it) => [it.id, { action: it.action, label: it.label, fixed: it.fixed, dest: it.dest }])),
   );
   const left = g.items.filter((it) => !decided(states[it.id])).length;
   return (
@@ -133,6 +164,7 @@ function GroupCard({ g, misc, hide }: { g: Group; misc: Props['misc']; hide: boo
               g={g}
               it={it}
               misc={misc}
+              dests={dests}
               state={states[it.id]}
               hidden={hide && decided(states[it.id]) && !states[it.id].busy}
               onChange={(s) => setStates((prev) => ({ ...prev, [it.id]: s }))}
@@ -144,7 +176,7 @@ function GroupCard({ g, misc, hide }: { g: Group; misc: Props['misc']; hide: boo
   );
 }
 
-export default function Suggestions({ generatedAt, total, canDecide, misc, groups }: Props) {
+export default function Suggestions({ generatedAt, total, canDecide, misc, destinations, groups }: Props) {
   const [hide, setHide] = useState(true);
   return (
     <>
@@ -155,8 +187,8 @@ export default function Suggestions({ generatedAt, total, canDecide, misc, group
         <Alert className="mb-4">
           <AlertDescription>
             <p>
-              ▶ で再生して確かめ、<b>追加</b>・<b>その他の曲に追加</b>・<b>却下</b>のどれかを選びます。追加にした曲は<b>次回の同期</b>（毎朝）で再生リストに入ります。
-              「その他の曲に追加」にした曲は「その他の曲」に入り、その提案先にはもう提案しません。却下した曲も、その提案先にはもう提案しません。
+              ▶ で再生して確かめ、<b>追加</b>・<b>その他の曲に追加</b>・<b>別の再生リストへ追加</b>・<b>却下</b>のどれかを選びます。追加にした曲は<b>次回の同期</b>（毎朝）で再生リストに入ります。
+              「その他の曲に追加」「別の再生リストへ追加」にした曲はその再生リストに入り、もとの提案先にはもう提案しません。却下した曲も、その提案先にはもう提案しません（ほかの提案先への提案はそのまま残ります）。
             </p>
             <p>反映前の追加と却下は「取り消し」で戻せます（反映済みの追加は、このシステムでは消せません）。</p>
           </AlertDescription>
@@ -184,7 +216,7 @@ export default function Suggestions({ generatedAt, total, canDecide, misc, group
         </nav>
       )}
       <div className="space-y-6">
-        {groups.length ? groups.map((g) => <GroupCard key={g.n} g={g} misc={misc} hide={hide} />) : (
+        {groups.length ? groups.map((g) => <GroupCard key={g.n} g={g} misc={misc} dests={destinations} hide={hide} />) : (
           <p className="text-muted-foreground">提案はありません。</p>
         )}
       </div>

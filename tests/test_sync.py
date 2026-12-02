@@ -758,6 +758,30 @@ def test_misc_decision_adds_to_misc_playlist(tmp_path):
     assert "【cover】夜の曲 / ボブ" not in (tmp_path / "reports/suggestions.md").read_text(encoding="utf-8")
 
 
+def test_other_decision_adds_to_chosen_playlist(tmp_path):
+    """「別の再生リストに追加」にした曲は、選んだ再生リストに入れ、もとの提案先にはもう提案しない。
+    追加先は、管理している再生リスト（suggestions.json の destinations）だけ。"""
+    import json
+    yt = setup(tmp_path)
+    run(yt=yt, now=day(1, 10), remote=None, **kw(tmp_path))
+    run(yt=yt, now=day(1, 11), remote=None, **kw(tmp_path))
+    sj = json.loads((tmp_path / "data/mix/suggestions.json").read_text(encoding="utf-8"))
+    names = {d["name"]: d["id"] for d in sj["destinations"]}
+    assert "アリスチャンネル" in names and "その他の曲" in names
+    assert "未仕分け" not in names
+    dest = names["アリスチャンネル"]
+    remote = FakeRemote([{**D_("PLbob", "b1", "other"), "dest": dest, "dest_name": "アリスチャンネル"},
+                         {**D_("PLbob", "b2", "other"), "dest": "PLunsorted", "dest_name": "未仕分け"}])
+    yt.v.setdefault("b2", V("b2", "【cover】雨の曲 / ボブ", B, "01-05", cat="24"))
+    text = run(yt=yt, now=day(1, 12), remote=remote, **kw(tmp_path))
+    assert "b1" in titles(yt)["アリスチャンネル"] and "b1" not in titles(yt)["ボブチャンネル"]
+    assert "[提案から追加] アリスチャンネル ← 【cover】夜の曲 / ボブ" in text
+    acks = {a["video"]: a for a in remote.acks[-1]}
+    assert acks["b1"]["result"] == "added"
+    assert acks["b2"]["result"] == "invalid"                    # 未仕分けは追加先に選べない
+    assert "【cover】夜の曲 / ボブ" not in (tmp_path / "reports/suggestions.md").read_text(encoding="utf-8")
+
+
 def test_members_only_list_marks_videos(tmp_path):
     """メンバー限定の一覧（UUMO…）にある動画は、membership: true でなければ入れない。"""
     yt = setup(tmp_path)

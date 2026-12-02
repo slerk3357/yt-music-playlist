@@ -3,7 +3,7 @@ import { and, asc, db, eq, lt } from 'void/db';
 import { decisions, oidcTokens } from '../db/schema';
 
 const FIELDS = [
-  ['target', 'target'], ['video', 'video'], ['target_name', 'targetName'], ['title', 'title'], ['channel', 'channel'],
+  ['target', 'target'], ['video', 'video'], ['target_name', 'targetName'], ['title', 'title'], ['channel', 'channel'], ['dest', 'dest'], ['dest_name', 'destName'],
   ['action', 'action'], ['decided_at', 'decidedAt'], ['by', 'by'], ['applied_at', 'appliedAt'], ['result', 'result'],
   ['error', 'error'],
 ];

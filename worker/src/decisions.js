@@ -5,7 +5,9 @@
 //
 // 1件の記録（キーは 提案先の再生リストID と 動画ID の組）
 //   target, target_name, video, title, channel
-//   action      : "add"（提案先に追加する）/ "misc"（提案先ではなく「その他の曲」に追加する）/ "reject"（却下）/ "none"（取り消した）
+//   action      : "add"（提案先に追加する）/ "misc"（提案先ではなく「その他の曲」に追加する）/
+//                 "other"（提案先ではなく、選んだ別の再生リスト dest に追加する）/ "reject"（却下）/ "none"（取り消した）
+//   dest, dest_name : action が other のときの追加先（再生リストIDと名前）
 //   decided_at  : 決めた日時（ISO 8601）。決め直すたびに更新する
 //   by          : 決めた人のメールアドレス（分かる場合）
 //   applied_at  : 毎日の同期が反映した日時（未反映ならなし）
@@ -15,9 +17,9 @@
 // 「追加」は毎日の同期が次の実行で再生リストに入れ、結果を ack で返す。反映済みの「追加」は取り消せない
 // （このシステムは再生リストから曲を消さないため）。「却下」はいつでも取り消せる。
 
-export const ACTIONS = ["add", "misc", "reject", "none"];
+export const ACTIONS = ["add", "misc", "other", "reject", "none"];
 /** 再生リストに入れる決定（反映済みなら取り消せない）。 */
-export const ADD_ACTIONS = ["add", "misc"];
+export const ADD_ACTIONS = ["add", "misc", "other"];
 
 export function isFixed(rec) {
   return !!(rec && ADD_ACTIONS.includes(rec.action) && rec.applied_at && ["added", "already"].includes(rec.result));
@@ -55,12 +57,15 @@ export class DecisionLog {
   }
 
   /**
-   * 決定を記録する。info は {target_name, title, channel, by}。
+   * 決定を記録する。info は {target_name, title, channel, by, dest, dest_name}（dest は action が other のとき必須）。
    * 戻り値は {ok, record} または {ok:false, status, error}。
    */
   async decide(target, video, action, info = {}) {
     if (!validIds(target, video)) return { ok: false, status: 400, error: "再生リストIDまたは動画IDが正しくありません" };
-    if (!ACTIONS.includes(action)) return { ok: false, status: 400, error: "action は add / misc / reject / none のどれかです" };
+    if (!ACTIONS.includes(action)) return { ok: false, status: 400, error: "action は add / misc / other / reject / none のどれかです" };
+    if (action === "other" && !(ID_RE.test(String(info.dest || "")) && info.dest !== target)) {
+      return { ok: false, status: 400, error: "追加先の再生リストが正しくありません" };
+    }
     const prev = await this.get(target, video);
     if (isFixed(prev)) {
       return { ok: false, status: 409, error: "すでに再生リストに追加済みです（このシステムは曲を消せません）", record: prev };
@@ -72,6 +77,7 @@ export class DecisionLog {
       title: info.title ?? prev?.title ?? null,
       channel: info.channel ?? prev?.channel ?? null,
       action,
+      ...(action === "other" ? { dest: info.dest, dest_name: info.dest_name ?? null } : { dest: null, dest_name: null }),
       decided_at: this.now(),
       by: info.by ?? null,
     };
@@ -104,7 +110,7 @@ export class DecisionLog {
 export function stateLabel(rec) {
   if (!rec || rec.action === "none") return "";
   if (ADD_ACTIONS.includes(rec.action)) {
-    const where = rec.action === "misc" ? "「その他の曲」に" : "";
+    const where = rec.action === "misc" ? "「その他の曲」に" : rec.action === "other" ? `「${rec.dest_name || rec.dest}」に` : "";
     if (!rec.applied_at) return `${where}追加予定（次回の同期で反映）`;
     if (rec.result === "added") return `${where}追加済み`;
     if (rec.result === "already") return `${where}追加済み（すでに入っていました）`;
