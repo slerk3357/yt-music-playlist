@@ -899,38 +899,60 @@ def needs_unsorted(vid: str, roles: dict, idx: Index, auto_hits: int, cand_hits:
     return roles.get(rec.ch, {}).get("role") in ("favorite", "occasional") and not auto_hits
 
 
-def promotion_candidates(cfg: Config, misc_entries: list[dict], idx: Index, roles: dict) -> list[dict]:
-    """「その他の曲」のうち、本家/カバーが min_versions 曲以上ある曲（同じ人の同じ音源は1曲と数える）。
+def promotion_candidates(cfg: Config, entries: list[dict], idx: Index, roles: dict) -> list[dict]:
+    """昇格の候補：管理している再生リストに入っている曲のうち、本家/カバーが min_versions 曲以上ある曲
+    （同じ人の同じ音源は1曲と数える）。
 
+    entries は台帳の項目（video_id, title, channel_id, channel_title）で、数える対象の再生リストに**入っている**曲だけ
+    （「その他の曲」・「○○チャンネル」・「その他○○」・specials など。未仕分け・却下・お気に入りの曲は除く）。
+    追加の提案の段階の曲（まだどこにも入っていない曲）は、入るかどうか分からないので数えない。
     曲名はタイトルからアーティスト名の部分を除いて取り出し、数えるのは曲名の候補が完全に一致する動画だけ。
-    misc_entries は台帳の項目（video_id, title, channel_title）。
     """
     p = cfg.section("promotion")
     if not p["enabled"]:
         return []
     ents = entity_map(cfg)
-    tier_ch = {c for c, r in roles.items() if r["role"] in ("top", "favorite", "occasional")}
-    pool = [r for r in (idx.r[v] for v in idx.channels(tier_ch)) if not r.off]
     known = set()
     for s in cfg.songs():
         known |= set(alias_keys(list(s.get("aliases") or []) + [s["name"]]))
     ignored = set(alias_keys(p["ignore"]))
-    out, seen = [], set()
-    for e in misc_entries:
-        rec = idx.r.get(e.get("video_id"))
+
+    # 入っている曲ごとに（曲名の候補, 誰の, どの音源）を決める
+    rows, seen_v = [], set()
+    for e in entries:
+        vid = e.get("video_id")
+        if not vid or vid in seen_v:
+            continue
+        seen_v.add(vid)
+        rec = idx.r.get(vid)
         if rec is not None:
+            if rec.off:
+                continue   # オフボーカルは数えない
             name = rec.segd[0] if rec.segd else ""
+            rows.append((name, rec.segs, ents.get(rec.ch, rec.ch), rec.key))
         else:
-            name = extract_song_title(e.get("title") or "",
-                                      idx.artists | {titles.artist_key(e.get("channel_title"))})
+            # 監視していないチャンネルの動画は、台帳のタイトルから曲名を取り出す
+            name = extract_song_title(e.get("title") or "", idx.artists | {titles.artist_key(e.get("channel_title"))})
+            ch = e.get("channel_id") or ""
+            rows.append((name, {nz(name)}, ents.get(ch, ch), vid))
+    out, seen = [], set()
+    for name, _, _, _ in rows:
         key = nz(name)
         if len(key) < 2 or key in seen or key in ignored or key in known or key in idx.artists:
             continue
         seen.add(key)
-        count = len({(ents.get(r.ch, r.ch), r.key) for r in pool if key in r.segs})
+        count = len({(ent, k) for _, segs, ent, k in rows if key in segs})
         if count >= int(p["min_versions"]):
             out.append({"name": name, "aliases": [name], "versions": count})
     return out
+
+
+def promotion_playlists(cfg: Config) -> list[PL]:
+    """昇格の数に入れる再生リスト：「その他の曲」と、○○チャンネル・その他○○・specials。
+    未仕分け・却下・お気に入りの曲（songs）・管理外（ignore_playlists）は入れない。"""
+    ignored = ignored_playlist_ids(cfg)
+    return [pl for pl in declared_playlists(cfg)
+            if (pl.key == "misc" or pl.key.split(":")[0] in ("own", "other", "special")) and pl.id not in ignored]
 
 
 def target_words(cfg: Config, key: str) -> list[str]:

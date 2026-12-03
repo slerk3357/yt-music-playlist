@@ -599,11 +599,13 @@ def run(config_path="config.yaml", data_dir="data", report_path="reports/latest.
 
     idx = rules.Index(cfg, catalog.all())
 
-    # 5. 「その他の曲」→「お気に入りの曲」への昇格（config.yaml の songs に追加）
+    # 5. 「お気に入りの曲」への昇格（config.yaml の songs に追加）
+    #    数えるのは「その他の曲」・○○チャンネル・その他○○・specials に入っている曲だけ（追加の提案の段階の曲は数えない）
     n_songs = len(cfg.songs())
-    misc_pid = resolve(fixed["misc"])
-    if not quota_hit and misc_pid:
-        for c in rules.promotion_candidates(cfg, ledger.present(misc_pid), idx, roles):
+    counted = [pid for pid in (resolve(pl) for pl in rules.promotion_playlists(cfg)) if pid]
+    if not quota_hit and counted:
+        entries = [e for pid in counted for e in ledger.present(pid)]
+        for c in rules.promotion_candidates(cfg, entries, idx, roles):
             cfg.append_song({"name": c["name"], "playlist": {"name": c["name"]}, "aliases": c["aliases"],
                              "promoted_at": today, "promoted_versions": c["versions"]})
             rep.add("お気に入りの曲に昇格", f"{c['name']}（{c['versions']} 曲）")

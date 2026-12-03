@@ -151,7 +151,7 @@ music:
   include_keywords: ["歌ってみた", "cover"]
   exclude_keywords: ["切り抜き", "歌枠"]
 promotion:
-  min_versions: 3
+  min_versions: 2   # 再生リストに入っている版の数（提案の段階の曲は数えない）
 playlists:
   unsorted: {{id: "PLunsorted", name: "未仕分け"}}
   misc: {{id: "PLmisc", name: "その他の曲"}}
@@ -207,7 +207,7 @@ def setup(tmp_path, config=CONFIG):
         "PLalice": {"title": "アリスチャンネル", "items": ["a1"]},
         "PLaliceOther": {"title": "その他アリス", "items": []},
         "PLunsorted": {"title": "未仕分け", "items": []},
-        "PLmisc": {"title": "その他の曲", "items": ["c2"]},
+        "PLmisc": {"title": "その他の曲", "items": ["c2", "d1"]},   # 夜の曲が2曲入っている → 昇格（min_versions: 2）
         "PLbob": {"title": "ボブチャンネル", "items": []},
     }
     return FakeYouTube(vids, playlists)
@@ -235,7 +235,7 @@ def test_first_run_and_incremental(tmp_path):
     assert t["その他アリス"] == []                      # 「その他○○」は自動では追加しない
     assert t["キャロルとデイブ"] == ["c2"]
     assert t["未仕分け"] == []                          # 初回取込は未仕分けにしない
-    assert set(t["夜の曲"]) == {"b1", "c2", "d1"}      # 昇格（min_versions: 3）
+    assert set(t["夜の曲"]) == {"b1", "c2", "d1"}      # 昇格（その他の曲に c2・d1 の2曲。min_versions: 2）
     # config.yaml に作成した再生リストのIDと昇格した曲が書き戻され、コメントとクオートは保たれる
     text = (tmp_path / "config.yaml").read_text(encoding="utf-8")
     for c in ("# 先頭のコメント", "# 行末のコメント", "# 曲のコメント"):
@@ -1081,3 +1081,15 @@ def test_cleanup_list_for_manual_removal(tmp_path):
     run(yt=yt, now=day(1, 11), remote=None, **kw(tmp_path))
     cl = json.loads((tmp_path / "data/mix/suggestions.json").read_text(encoding="utf-8"))["cleanup"]
     assert all(it["id"] not in ("a1", "a2") for g in cl for it in g["items"])
+
+
+def test_promotion_counts_only_songs_in_playlists(tmp_path):
+    """昇格の数には、再生リストに入っている曲だけを数える（チャンネルにあるだけの曲・提案の段階の曲は数えない）。
+    「その他の曲」になくても、○○チャンネルなどに入っている曲は数える。"""
+    yt = setup(tmp_path)
+    yt.pl["PLmisc"]["items"] = ["c2"]            # 夜の曲は1曲だけ（b1・d1 はチャンネルにあるだけ）
+    run(yt=yt, now=day(1, 10), remote=None, **kw(tmp_path))
+    assert "夜の曲" not in titles(yt)
+    yt.pl["PLbob"]["items"].append("b1")         # ボブチャンネルに入った → 2曲
+    text = run(yt=yt, now=day(1, 11), remote=None, **kw(tmp_path))
+    assert "お気に入りの曲に昇格" in text and "夜の曲（2 曲）" in text

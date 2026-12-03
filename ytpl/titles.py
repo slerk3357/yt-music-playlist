@@ -88,7 +88,7 @@ def segments(title: str | None, artists: set[str] = frozenset()) -> list[tuple[s
 
 
 def word_match(key_display: str, seg_display: str) -> bool:
-    """英数字の曲名は、単語の途中には一致させない（KING と KingDom など）。"""
+    """英数字の曲名は、単語の途中には一致させない（CROWN と CrownDom など）。"""
     k = nfkc(key_display).strip()
     s = nfkc(seg_display)
     if not re.search(r"[a-z0-9]", k):

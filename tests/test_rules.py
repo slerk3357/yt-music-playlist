@@ -194,11 +194,17 @@ occasional:
 """)
     vs = [V("1", "夜の曲 MV", ch=C("a")),
           V("2", "夜の曲", ch=C("at"), desc="Provided to YouTube by X"),
-          V("3", "【cover】夜の曲 / B", ch=C("b"))]
+          V("3", "【cover】夜の曲 / B", ch=C("b")),
+          V("4", "夜の曲 (Remix)", ch=C("a"))]
     roles = rules.channel_roles(cfg)
-    assert rules.promotion_candidates(cfg, [{"title": "夜の曲 / B"}], rules.Index(cfg, vs), roles) == []
-    vs.append(V("4", "夜の曲 (Remix)", ch=C("a")))
-    assert len(rules.promotion_candidates(cfg, [{"title": "夜の曲 / B"}], rules.Index(cfg, vs), roles)) == 1
+    entry = lambda v: {"video_id": v, "title": next(x["title"] for x in vs if x["id"] == v)}
+    # 再生リストに入っている曲だけを数える（同じ人の同じ音源は1曲）：1・2 は同じ音源、3 は別の人
+    assert rules.promotion_candidates(cfg, [entry("3"), entry("1"), entry("2")], rules.Index(cfg, vs), roles) == []
+    # 4（Remix）も入れば3曲になる。入っていない（提案の段階の）曲は数えない
+    assert len(rules.promotion_candidates(cfg, [entry(v) for v in "1234"], rules.Index(cfg, vs), roles)) == 1
+    # 監視していないチャンネルの動画も、台帳のタイトルから曲名を取り出して数える
+    ext = [{"video_id": "x1", "title": "【cover】夜の曲 / Z", "channel_id": "UCz", "channel_title": "Z"}]
+    assert len(rules.promotion_candidates(cfg, [entry("3"), entry("1")] + ext, rules.Index(cfg, vs), roles)) == 1
 
 
 def test_index_scales():
@@ -306,7 +312,7 @@ occasional:
   - name: "バンドP"
     channels: [{{id: "{C('bandp')}", name: "バンドP"}}]
 songs:
-  - name: "KING"
+  - name: "CROWN"
   - name: "ダーリン"
   - name: "アイドル"
   - name: "テトリス"
@@ -320,12 +326,12 @@ def test_song_matching_reported_examples(tmp_path):
     cfg = cfg_of(tmp_path, SONGS)
     S, K, F, H, N, P = (C(x) for x in ("singer", "bandk", "bangumif", "sakkyokushah", "kashun", "bandp"))
     vs = [
-        V("k0", "【歌ってみた】KING / 歌い手A", ch=S),
-        V("k1", "KingDom", ch=S),
-        V("k2", "逆夢 - バンドK", ch=K, ch_title="バンドK"),
+        V("k0", "【歌ってみた】CROWN / 歌い手A", ch=S),
+        V("k1", "CrownDom", ch=S),
+        V("k2", "夢路 - バンドK", ch=K, ch_title="バンドK"),
         V("k3", "歌手C & 歌手D feat.メンバーK1, メンバーK2 from バンドK - BABY GANGSTA / 番組F / 番組F",
           ch=F, ch_title="番組F"),
-        V("k4", "Side Quest King (編曲者R remix) feat. 合成音声M", ch=S),
+        V("k4", "Side Quest Crown (編曲者R remix) feat. 合成音声M", ch=S),
         V("d0", "【歌ってみた】ダーリン / 歌い手A", ch=S),
         V("d1", "おねがいダーリン", ch=S), V("d2", "ダーリンゲームオーバーラブ", ch=S), V("d3", "ダーリンダンス", ch=S),
         V("i0", "アイドル / 歌い手A(cover)", ch=S),
@@ -337,8 +343,8 @@ def test_song_matching_reported_examples(tmp_path):
         V("p3", "【歌ってみた】プロポーズ / 歌い手A", ch=S, desc="原曲: バンドP", day="02"),
     ]
     t, idx = targets(cfg, vs, {})
-    assert t["KING"].auto == {"k0"}
-    assert t["KING"].cand == {"k4"}                    # 単語として含む → 確認。KingDom・バンドK には一致しない
+    assert t["CROWN"].auto == {"k0"}
+    assert t["CROWN"].cand == {"k4"}                    # 単語として含む → 確認。CrownDom・バンドK には一致しない
     assert t["ダーリン"].auto == {"d0"}
     assert t["ダーリン"].cand == {"d1", "d2", "d3"}     # 部分一致は自動では入れない
     assert t["アイドル"].auto == {"i0"} and t["アイドル"].cand == {"i1", "i2"}
@@ -347,20 +353,21 @@ def test_song_matching_reported_examples(tmp_path):
     assert t["プロポーズ"].cand == {"p1"}              # 同名の別の曲（バンドP）は確認へ
     # p3（バンドPのカバー）は、同じ歌い手の同名の動画 p2 と重複扱いになり、どちらにも入らない
     # 重複判定：同じアーティストの別の曲を同じ曲とみなさない
-    assert idx.r["k2"].key[0] == "逆夢"
+    assert idx.r["k2"].key[0] == "夢路"
     assert rules.dedupe({"p0"}, idx, lambda c: c) == {"p0"}
 
 
 def test_promotion_does_not_promote_artist_names(tmp_path):
     cfg = cfg_of(tmp_path, SONGS.replace("songs:", "promotion: {min_versions: 2}\nsongs:"))
     K, F = C("bandk"), C("bangumif")
-    vs = [V("a", "バンドK - 白日", ch=K, ch_title="バンドK"),
-          V("b", "バンドK - 逆夢", ch=K, ch_title="バンドK"),
-          V("c", "バンドK - 白日 / 番組F", ch=F, ch_title="番組F")]
+    vs = [V("a", "バンドK - 白昼", ch=K, ch_title="バンドK"),
+          V("b", "バンドK - 夢路", ch=K, ch_title="バンドK"),
+          V("c", "バンドK - 白昼 / 番組F", ch=F, ch_title="番組F")]
     idx = rules.Index(cfg, vs)
-    out = rules.promotion_candidates(cfg, [{"video_id": "b", "title": "バンドK - 逆夢"},
-                                           {"video_id": "a", "title": "バンドK - 白日"}], idx, rules.channel_roles(cfg))
-    assert [c["name"] for c in out] == ["白日"]          # アーティスト名（バンドK）は昇格しない
+    out = rules.promotion_candidates(cfg, [{"video_id": "b", "title": "バンドK - 夢路"},
+                                           {"video_id": "a", "title": "バンドK - 白昼"},
+                                           {"video_id": "c", "title": "バンドK - 白昼 / 番組F"}], idx, rules.channel_roles(cfg))
+    assert [c["name"] for c in out] == ["白昼"]          # アーティスト名（バンドK）は昇格しない
     assert idx.r["a"].key != idx.r["b"].key              # 別の曲を同じ曲とみなさない
 
 
