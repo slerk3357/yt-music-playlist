@@ -215,11 +215,17 @@ def setup(tmp_path, config=CONFIG):
 
 def kw(tmp_path, **k):
     return dict(config_path=tmp_path / "config.yaml", data_dir=tmp_path / "data",
-                report_path=tmp_path / "reports/latest.md", **k)
+                report_dir=tmp_path / "reports", **k)
 
 
 def titles(yt):
     return {p["title"]: p["items"] for p in yt.pl.values()}
+
+
+def latest_report(tmp_path):
+    """いちばん新しい実行レポート（reports/<年>/<月>/<日時>-<種類>.md）の中身。"""
+    files = sorted((tmp_path / "reports").glob("*/*/*.md"))
+    return files[-1].read_text(encoding="utf-8")
 
 
 def day(m, d):
@@ -913,7 +919,7 @@ def test_favorites_backlog_is_suggested_once(tmp_path):
     assert "b3" not in items                       # 新着は「未仕分け」へ
     assert "b3" in yt.pl["PLunsorted"]["items"]
     assert "b2" not in yt.pl["PLbob"]["items"]     # 自動では入れない
-    rep = (tmp_path / "reports/latest.md").read_text(encoding="utf-8")
+    rep = latest_report(tmp_path)
     assert "お気に入りのチャンネルの過去の曲" in rep and "ボブチャンネル:" in rep
 
 
@@ -925,13 +931,13 @@ def test_premiere_is_rechecked_and_treated_as_new(tmp_path):
                       scheduled_start="2026-01-12T12:00:00Z")
     run(yt=yt, now=day(1, 11), **kw(tmp_path))
     assert "a9" not in yt.pl["PLalice"]["items"]
-    rep = (tmp_path / "reports/latest.md").read_text(encoding="utf-8")
+    rep = latest_report(tmp_path)
     assert "待機中" in rep and "2026-01-12 12:00" in rep
     yt.v["a9"].update(live="none", duration=200)
     yt.v["a9"].pop("scheduled_start")
     run(yt=yt, now=day(1, 13), **kw(tmp_path))
     assert "a9" in yt.pl["PLalice"]["items"]
-    rep = (tmp_path / "reports/latest.md").read_text(encoding="utf-8")
+    rep = latest_report(tmp_path)
     assert "終わった動画" in rep
 
 
@@ -1093,3 +1099,17 @@ def test_promotion_counts_only_songs_in_playlists(tmp_path):
     yt.pl["PLbob"]["items"].append("b1")         # ボブチャンネルに入った → 2曲
     text = run(yt=yt, now=day(1, 11), remote=None, **kw(tmp_path))
     assert "お気に入りの曲に昇格" in text and "夜の曲（2 曲）" in text
+
+
+def test_reports_are_kept_with_datetime_names(tmp_path):
+    """レポートは実行ごとに日時の名前で残す。前の版の latest.md は、その日時の名前に移す。"""
+    yt = setup(tmp_path)
+    (tmp_path / "reports").mkdir()
+    (tmp_path / "reports/latest.md").write_text("# 同期レポート 2025-12-31 04:17 JST（通常）\n", encoding="utf-8")
+    run(yt=yt, now=day(1, 10), remote=None, **kw(tmp_path))
+    run(yt=yt, now=day(1, 10), remote=None, **kw(tmp_path))          # 同じ分にもう一度
+    run(yt=yt, now=day(1, 11), remote=None, create_only=True, **kw(tmp_path))
+    files = sorted(str(p.relative_to(tmp_path / "reports")) for p in (tmp_path / "reports").rglob("*.md"))
+    assert files == ["2025/12/2025-12-31T0417-sync.md", "2026/01/2026-01-10T0400-sync-2.md",
+                     "2026/01/2026-01-10T0400-sync.md", "2026/01/2026-01-11T0400-create.md", "suggestions.md"]
+    assert not (tmp_path / "reports/latest.md").exists()

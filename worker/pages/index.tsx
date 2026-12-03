@@ -1,6 +1,6 @@
 // メニュー：ミックスを開くリンクと、管理画面への入り口
 import { Link } from '@void/react';
-import { ClipboardCheck, Eraser, Hand, ListChecks, ListMusic, ListPlus, MonitorPlay, Shuffle, Star } from 'lucide-react';
+import { ClipboardCheck, Eraser, FileText, Hand, ListChecks, ListMusic, ListPlus, MonitorPlay, Shuffle, Star } from 'lucide-react';
 import { AppLink } from '../src/components/app-link';
 import type { ReactNode } from 'react';
 import { Alert, AlertDescription, AlertTitle } from '../src/components/ui/alert';
@@ -123,6 +123,10 @@ export default function Menu({ generatedAt, playlists, videos, tops, counts }: P
           <ManageLink href="/hand" icon={<Hand className="size-4" />} label="手で追加してほしい曲" count={counts.hand} unit="曲" />
           <ManageLink href="/cleanup" icon={<Eraser className="size-4" />} label="整理リスト（手で消してほしい曲）" count={counts.cleanup} unit="曲" />
           <ManageLink href="/review" icon={<ClipboardCheck className="size-4" />} label="要確認" count={counts.review} unit="件" />
+          <Link href="/reports" className="hover:bg-accent flex items-center gap-3 rounded-lg px-3 py-2.5 transition-colors">
+            <FileText className="size-4" />
+            <span className="flex-1">実行レポート</span>
+          </Link>
         </CardContent>
       </Card>
 

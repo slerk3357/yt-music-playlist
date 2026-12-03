@@ -14,12 +14,13 @@ import {
 } from "./views.ts";
 
 /** 組み込んだデータから、ルートで使うデータを作る。 */
-export function buildData(index, suggestions, review) {
+export function buildData(index, suggestions, review, reports = []) {
   const sug = { ...EMPTY_SUGGESTIONS, ...(suggestions || {}) };
   return {
     index, sug, review: { ...EMPTY_REVIEW, ...(review || {}) }, sugIndex: suggestionIndex(sug),
     // 「一時リストを作る」用（組み込みデータから一度だけ作る）
     catalog: catalogView(index), managed: managedIds(index),
+    reports: reports || [],
   };
 }
 

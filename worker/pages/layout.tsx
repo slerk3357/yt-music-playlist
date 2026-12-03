@@ -11,6 +11,7 @@ const NAV = [
   { href: '/hand', label: '手で追加' },
   { href: '/cleanup', label: '整理' },
   { href: '/review', label: '要確認' },
+  { href: '/reports', label: 'レポート' },
 ] as const;
 
 export default function Layout({ children }: { children: ReactNode }) {

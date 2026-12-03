@@ -168,7 +168,7 @@ test("ルートのファイル構成（Void の routes/）", () => {
     "GET /api/sync/decisions", "POST /api/decide", "POST /api/sync/ack",
   ].sort());
   // 画面は pages/（React）
-  assert.deepEqual(PAGE_TABLE.map((p) => p.path).sort(), ["/", "/builder", "/cleanup", "/hand", "/review", "/suggestions"]);
+  assert.deepEqual(PAGE_TABLE.map((p) => p.path).sort(), ["/", "/builder", "/cleanup", "/hand", "/reports", "/reports/:id", "/review", "/suggestions"]);
   for (const p of PAGE_TABLE) assert.equal(typeof p.module.loader, "function", p.path);
 });
 
@@ -620,4 +620,36 @@ test("整理リスト：手で消してほしい曲を、再生リストごと�
   const intent = await open("p=1&to=music&app=intent");
   assert.match(intent, /^intent:\/\/music\.youtube\.com\/.*package=com\.google\.android\.apps\.youtube\.music;S\.browser_fallback_url=https%3A%2F%2Fmusic\.youtube\.com/);
   assert.equal((await w.fetch(new Request("https://mix.example/cleanup/5"), ENV, CTX)).status, 404);
+});
+
+test("実行レポート：日時の名前のファイルを新しい順に組み込み、一覧と1件ずつ表示する", async () => {
+  const { mkdtempSync, mkdirSync, writeFileSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { collectReports } = await import("../embed-data.mjs");
+  const root = mkdtempSync(join(tmpdir(), "rep-"));
+  try {
+    mkdirSync(join(root, "2026", "12"), { recursive: true });
+    mkdirSync(join(root, "2026", "11"), { recursive: true });
+    writeFileSync(join(root, "2026/12/2026-12-04T0417-sync.md"), "# 同期レポート 2026-12-04 04:17 JST（通常）\n\n## 警告（1）\n- x\n");
+    writeFileSync(join(root, "2026/12/2026-12-03T2210-create.md"), "# 同期レポート 2026-12-03 22:10 JST（作成のみ）\n");
+    writeFileSync(join(root, "2026/11/2026-11-30T0417-sync.md"), "# 同期レポート 2026-11-30 04:17 JST（通常）\n<script>x</script>\n");
+    writeFileSync(join(root, "2026/12/memo.md"), "関係ないファイル");
+    const reports = collectReports(root);
+    assert.deepEqual(reports.map((r) => [r.id, r.kind, r.at]), [
+      ["2026-12-04T0417-sync", "sync", "2026-12-04 04:17"],
+      ["2026-12-03T2210-create", "create", "2026-12-03 22:10"],
+      ["2026-11-30T0417-sync", "sync", "2026-11-30 04:17"]]);
+    const w = createHandler(INDEX_DATA, SUG2, undefined, reports);
+    const list = await props(w, "/reports");
+    assert.deepEqual(list.reports.map((r) => [r.id, r.kind, r.warnings]), [
+      ["2026-12-04T0417-sync", "毎日の同期", 1], ["2026-12-03T2210-create", "再生リストの作成のみ", 0], ["2026-11-30T0417-sync", "毎日の同期", 0]]);
+    const one = await props(w, "/reports/2026-12-03T2210-create");
+    assert.equal(one.newer, "2026-12-04T0417-sync");
+    assert.equal(one.older, "2026-11-30T0417-sync");
+    assert.match(one.report.body, /作成のみ/);
+    assert.equal((await props(w, "/reports/nothing")).report, null);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });

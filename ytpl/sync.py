@@ -115,6 +115,32 @@ def refresh_upcoming(yt: YouTube, catalog: Catalog, rep: Report) -> list[str]:
     return done
 
 
+REPORT_KINDS = {"sync": "通常", "create": "作成のみ"}
+
+
+def report_file(rdir: Path, now: datetime, kind: str) -> Path:
+    """実行レポートのファイル名（日時ベース。同じ分に2回走ったら -2, -3 …）。"""
+    base = rdir / f"{now:%Y}" / f"{now:%m}" / f"{now:%Y-%m-%dT%H%M}-{kind}"
+    p, n = base.with_suffix(".md"), 2
+    while p.exists():
+        p, n = base.with_name(f"{base.name}-{n}").with_suffix(".md"), n + 1
+    return p
+
+
+def archive_old_reports(rdir: Path) -> None:
+    """前の版の reports/latest.md・latest-create.md を、見出しの日時の名前に移す（一度だけ）。"""
+    import re
+    for name, kind in (("latest.md", "sync"), ("latest-create.md", "create")):
+        old = rdir / name
+        if not old.exists():
+            continue
+        m = re.search(r"(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2})", old.read_text(encoding="utf-8").split("\n", 1)[0])
+        when = datetime(*map(int, m.groups()), tzinfo=JST) if m else datetime.fromtimestamp(old.stat().st_mtime, JST)
+        dest = report_file(rdir, when, kind)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        old.rename(dest)
+
+
 def cleanup_list(targets, pids: dict, fixed: dict, ledger: Ledger, catalog: Catalog, ignored: set) -> list[dict]:
     """整理リスト（手で消してほしい曲）。[{name, id, items: [{id, title, channel, reason}]}]。
     このシステムは動画を消さないので、ここに挙げた曲は、利用者が YouTube で元の再生リストから消す。
@@ -396,7 +422,7 @@ def create_missing_playlists(cfg: Config, yt: YouTube, playlists: list[dict], al
         ledger.doc(pid, pl.name)
 
 
-def run(config_path="config.yaml", data_dir="data", report_path="reports/latest.md",
+def run(config_path="config.yaml", data_dir="data", report_dir="reports",
         dry_run=False, create_only=False, yt: YouTube | None = None, now: datetime | None = None,
         remote: "Remote | None | str" = "env") -> str:
     now = now or datetime.now(JST)
@@ -443,9 +469,10 @@ def run(config_path="config.yaml", data_dir="data", report_path="reports/latest.
                 from . import mix_index
                 mix_index.write(data / "mix" / "index.json", mix_index.build(cfg, ledger, now.isoformat(timespec="seconds")))
             dump_yaml(state_path, state)
-            rp = Path(report_path)
-            if create_only:   # 作成だけの実行は、毎日のレポートを上書きしない
-                rp = rp.with_name(rp.stem + "-create" + rp.suffix)
+            # レポートは実行ごとに日時の名前で残す（reports/2026/12/2026-12-04T0417-sync.md）
+            rdir = Path(report_dir)
+            archive_old_reports(rdir)
+            rp = report_file(rdir, now, "create" if create_only else "sync")
             rp.parent.mkdir(parents=True, exist_ok=True)
             rp.write_text(text, encoding="utf-8")
             # 「# 要確認」の項目（Worker の「要確認」画面用）。作成だけの実行でも書く（未登録の再生リストが増えるため）
@@ -453,7 +480,7 @@ def run(config_path="config.yaml", data_dir="data", report_path="reports/latest.
             write_review(data / "mix" / "review.json", review_items(cfg), now)
             if not create_only:
                 misc = {"id": pids["misc"], "name": fixed["misc"].name} if pids.get("misc") else None
-                write_suggestions(rp.with_name("suggestions.md"), data / "mix" / "suggestions.json",
+                write_suggestions(rdir / "suggestions.md", data / "mix" / "suggestions.json",
                                   suggestions, now, misc=misc, hand=list(hand_groups.values()),
                                   destinations=destinations, cleanup=cleanup_groups)
         if os.environ.get("GITHUB_STEP_SUMMARY"):

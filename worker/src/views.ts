@@ -253,3 +253,28 @@ export function cleanupView(sug: Suggestions) {
     })),
   };
 }
+
+export type ReportFile = { id: string; kind: string; at: string; title: string; body: string };
+export const REPORT_KIND_LABEL: Record<string, string> = { sync: "毎日の同期", create: "再生リストの作成のみ" };
+
+/** 実行レポートの一覧（新しい順） */
+export function reportsView(reports: ReportFile[]) {
+  return {
+    reports: reports.map((r) => ({
+      id: r.id, at: r.at, kind: REPORT_KIND_LABEL[r.kind] || r.kind, title: r.title,
+      warnings: (r.body.match(/^## 警告/m) ? 1 : 0),
+    })),
+  };
+}
+
+/** 実行レポート1件（なければ null） */
+export function reportView(reports: ReportFile[], id: string) {
+  const i = reports.findIndex((r) => r.id === id);
+  if (i < 0) return { report: null, newer: null, older: null };
+  const r = reports[i];
+  return {
+    report: { id: r.id, at: r.at, kind: REPORT_KIND_LABEL[r.kind] || r.kind, body: r.body },
+    newer: i > 0 ? reports[i - 1].id : null,
+    older: i < reports.length - 1 ? reports[i + 1].id : null,
+  };
+}

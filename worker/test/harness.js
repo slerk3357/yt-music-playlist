@@ -42,8 +42,8 @@ export const PAGE_TABLE = await Promise.all(files(PAGES).filter((f) => /\.server
   path: urlOf(PAGES, f, /\.server\.ts$/), module: await import(pathToFileURL(f).href),
 })));
 
-export function createHandler(index, suggestions, review) {
-  const data = buildData(index, suggestions, review);
+export function createHandler(index, suggestions, review, reports) {
+  const data = buildData(index, suggestions, review, reports);
   const app = new Hono();
   const seen = new Set();   // 使った OIDC トークンの jti（本番は D1）
   app.use(accessMiddleware((c) => ({

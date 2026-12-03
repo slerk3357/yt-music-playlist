@@ -352,9 +352,9 @@ Actions →「playlist-tools」→「Run workflow」で、command に `pull_conf
 | `data/decisions.yaml` | 追加の提案に対する決定（ミックスAPIの画面で選んだ「追加」「却下」）と、その反映結果 |
 | `data/mix/index.json` | オリジナルミックスリスト用の索引（管理対象の再生リストの曲。「未仕分け」と `ignore_playlists` は除く）。Cloudflare Worker がビルド時に組み込む |
 | `data/mix/suggestions.json` | 追加の提案（提案先ごと）。Cloudflare Worker がビルド時に組み込み、「追加の提案」ページに使う |
-| `reports/latest.md` | 最新の実行レポート |
-| `reports/suggestions.md` | ほかの再生リストへの追加の提案（理由と、今入っている再生リストつき） |
-| `reports/latest-create.md` | `config.yaml` の push で行った、作成だけの実行のレポート |
+| `reports/<年>/<月>/<日時>-sync.md` | 実行レポート（毎日の同期・手動の実行。例 `reports/2026/12/2026-12-04T0417-sync.md`。同じ分に2回走ったら `-2` が付く）。ミックスAPIの「レポート」画面でも読める。前の版の `reports/latest.md` は、最初の実行でこの形の名前に移す |
+| `reports/suggestions.md` | いまの追加の提案（理由と、今入っている再生リストつき。実行ごとに書き直す） |
+| `reports/<年>/<月>/<日時>-create.md` | `config.yaml` の push で行った、作成だけの実行のレポート |
 
 ## 10. 廃止されたフィールド
 
