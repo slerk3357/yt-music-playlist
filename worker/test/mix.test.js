@@ -165,7 +165,7 @@ test("ルートのファイル構成（Void の routes/）", () => {
   const paths = ROUTE_TABLE.map((r) => `${Object.keys(r.module).filter((k) => k === k.toUpperCase()).join(",")} ${r.path}`).sort();
   assert.deepEqual(paths, [
     "GET /cleanup/:n", "GET /hand/:n", "GET /make", "GET /playlists", "GET /random", "GET /suggestions/:n", "GET /top/:name", "GET /api/catalog",
-    "GET /api/sync/decisions", "POST /api/decide", "POST /api/sync/ack",
+    "GET /api/sync/decisions", "POST /api/decide", "POST /api/review/channel", "POST /api/sync/ack",
   ].sort());
   // 画面は pages/（React）
   assert.deepEqual(PAGE_TABLE.map((p) => p.path).sort(), ["/", "/builder", "/cleanup", "/hand", "/reports", "/reports/:id", "/review", "/suggestions"]);
@@ -652,4 +652,35 @@ test("実行レポート：日時の名前のファイルを新しい順に組�
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+test("要確認のチャンネル：監視対象にする・確認済みにするを記録し、同期に渡し、反映結果を受け取る", async () => {
+  setupWorld();
+  const ns = fakeNamespace();
+  const env = { ...ENV, DECISIONS: ns };
+  const X = "UCxxxxxxxxxxxxxxxxxxxxxx", Y = "UCyyyyyyyyyyyyyyyyyyyyyy";
+  const review = { version: 1, generated_at: null, entries: [{ tier: "favorites", name: "ボブ" }], items: [
+    { kind: "channel", id: X, name: "新人X", note: "" }, { kind: "playlist", id: "PLz", name: "Z", note: "" }] };
+  const w = createHandler(INDEX_DATA, SUG2, review);
+  const send = async (body, headers) => w.fetch(post("/api/review/channel", body, headers), env, CTX);
+  assert.equal((await send({ channel: Y, action: "keep" })).status, 404);                     // 一覧にない
+  assert.equal((await send({ channel: "PLz", action: "keep" })).status, 404);                 // 再生リストは対象外
+  assert.equal((await send({ channel: X, action: "watch", tier: "bad", entry: "新人X" })).status, 400);
+  assert.equal((await send({ channel: X, action: "watch", tier: "occasional", entry: "" })).status, 400);
+  assert.equal((await send({ channel: X, action: "watch", tier: "occasional", entry: 'a"b' })).status, 400);
+  const r = await (await send({ channel: X, action: "watch", tier: "occasional", entry: " 新人X " })).json();
+  assert.equal(r.record.dest, "occasional");
+  assert.equal(r.record.dest_name, "新人X");
+  assert.match(r.label, /「新人X」（ときどき）で監視する予定/);
+  const v = await props(w, "/review", env);
+  assert.deepEqual(v.entries, [{ tier: "favorites", name: "ボブ" }]);
+  assert.equal(v.sections[0].items[0].action, "watch");
+  // 同期に渡り、反映結果を受け取れる（チャンネルIDでも）
+  const log = ns.get();
+  const recs = await log.list();
+  assert.equal(recs.length, 1);
+  assert.equal(await log.ack([{ ...recs[0], result: "applied" }]), 1);
+  const after = await props(w, "/review", env);
+  assert.match(after.sections[0].items[0].label, /反映済み/);
+  assert.equal((await send({ channel: X, action: "keep" })).status, 409);                   // 反映済みは変えられない
 });

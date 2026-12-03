@@ -37,7 +37,14 @@ export function memoryRepo() {
 
 const ID_RE = /^[0-9A-Za-z_-]{1,64}$/;
 
+// 要確認のチャンネルへの指示も同じ表に入れる（target がこの値、video はチャンネルID）
+export const CHANNEL_TARGET = "channel:review";
+export const CHANNEL_ACTIONS = ["watch", "keep", "none"];
+export const TIERS = ["top_favorites", "favorites", "occasional"];
+const CHANNEL_RE = /^UC[0-9A-Za-z_-]{22}$/;
+
 export function validIds(target, video) {
+  if (target === CHANNEL_TARGET) return CHANNEL_RE.test(String(video || ""));
   return ID_RE.test(String(target || "")) && /^[0-9A-Za-z_-]{11}$/.test(String(video || ""));
 }
 
@@ -86,6 +93,32 @@ export class DecisionLog {
   }
 
   /**
+   * 要確認のチャンネルへの指示を記録する。action：watch（監視対象にする。tier と entry が必要）/ keep（確認済み）/ none（取り消し）。
+   * info は {name, tier, entry, by}。
+   */
+  async decideChannel(channel, action, info = {}) {
+    if (!validIds(CHANNEL_TARGET, channel)) return { ok: false, status: 400, error: "チャンネルIDが正しくありません" };
+    if (!CHANNEL_ACTIONS.includes(action)) return { ok: false, status: 400, error: "action は watch / keep / none のどれかです" };
+    const entry = String(info.entry ?? "").trim();
+    if (action === "watch" && !(TIERS.includes(info.tier) && entry && entry.length <= 100 && !/[\n\r"]/.test(entry))) {
+      return { ok: false, status: 400, error: "分類と項目の名前（100文字まで、改行と \" なし）を選んでください" };
+    }
+    const prev = await this.get(CHANNEL_TARGET, channel);
+    if (prev?.applied_at && prev.result === "applied") {
+      return { ok: false, status: 409, error: "すでに config.yaml に反映済みです", record: prev };
+    }
+    if (!prev && action === "none") return { ok: true, record: null };
+    const rec = {
+      target: CHANNEL_TARGET, video: channel, target_name: "要確認のチャンネル",
+      title: info.name ?? prev?.title ?? null, channel: null, action,
+      dest: action === "watch" ? info.tier : null, dest_name: action === "watch" ? entry : null,
+      decided_at: this.now(), by: info.by ?? null,
+    };
+    await this.repo.put(rec);
+    return { ok: true, record: rec };
+  }
+
+  /**
    * 同期が反映した結果を記録する。results は [{target, video, decided_at, result, error?}]。
    * decided_at が今の記録と違う（同期が読んだあとに決め直した）ものは無視する。
    */
@@ -107,8 +140,18 @@ export class DecisionLog {
 }
 
 /** 画面に出す状態の名前。 */
+const TIER_LABEL = { top_favorites: "特にお気に入り", favorites: "お気に入り", occasional: "ときどき" };
+
 export function stateLabel(rec) {
   if (!rec || rec.action === "none") return "";
+  if (rec.target === CHANNEL_TARGET) {
+    const what = rec.action === "watch"
+      ? `「${rec.dest_name}」（${TIER_LABEL[rec.dest] || rec.dest}）で監視する`
+      : "監視しないまま確認済みにする";
+    if (!rec.applied_at) return `${what}予定（次回の同期で config.yaml に反映）`;
+    if (rec.result === "applied") return `${what}：反映済み`;
+    return `${what}：反映できませんでした（${rec.error || rec.result}）`;
+  }
   if (ADD_ACTIONS.includes(rec.action)) {
     const where = rec.action === "misc" ? "「その他の曲」に" : rec.action === "other" ? `「${rec.dest_name || rec.dest}」に` : "";
     if (!rec.applied_at) return `${where}追加予定（次回の同期で反映）`;

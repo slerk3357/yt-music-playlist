@@ -275,3 +275,101 @@ def main(argv=None):
 
 if __name__ == "__main__":
     main()
+
+
+def _ignore_index(cfg: Config, channel_id: str) -> tuple[CommentedSeq, int]:
+    seq = cfg.doc.get("ignore_channels")
+    if isinstance(seq, CommentedSeq):
+        for i, item in enumerate(seq):
+            if isinstance(item, dict) and str(item.get("id") or "") == channel_id:
+                return seq, i
+    raise ValueError("ignore_channels にこのチャンネルがありません（すでに移したか、消した可能性があります）")
+
+
+def _review_comment(seq: CommentedSeq, i: int) -> tuple[object, str, str, str]:
+    """i 番目の項目の行末コメント（トークン、1行目、改行、2行目以降）。"""
+    tok = (seq.ca.items.get(i) or [None])[0]
+    value = getattr(tok, "value", "") or ""
+    first, sep, rest = value.partition("\n")
+    return tok, first, sep, rest
+
+
+def confirm_ignored_channel(cfg: Config, channel_id: str, *, dry_run: bool = False) -> None:
+    """ignore_channels のチャンネルの「# 要確認」を消す（監視しないまま確認済みにする）。2行目以降のコメントは残す。"""
+    seq, i = _ignore_index(cfg, channel_id)
+    if dry_run:
+        return
+    tok, first, sep, rest = _review_comment(seq, i)
+    if tok is not None and first.lstrip("#").strip().startswith(REVIEW_MARK):
+        if rest:
+            tok.value = "\n" + rest      # 次の行以降のコメント（次の項目の前に書いたもの）は残す
+        else:
+            seq.ca.items.pop(i, None)
+    _mark_dirty(cfg)
+
+
+def watch_channel(cfg: Config, channel_id: str, tier: str, entry_name: str, *, dry_run: bool = False) -> str:
+    """ignore_channels のチャンネルを3分類の項目に移す。entry_name と同じ名前の項目が（どの分類でも）あればその channels に足し、
+    なければ tier に新しい項目 {name, channels} を作る。移した先の説明を返す。"""
+    from ruamel.yaml.comments import CommentedMap
+    tiers = [k for k, _ in rules.TIERS]
+    entry_name = str(entry_name or "").strip()
+    if not entry_name:
+        raise ValueError("項目の名前がありません")
+    seq, i = _ignore_index(cfg, channel_id)
+    item = seq[i]
+    ref = CommentedMap([("id", dq(channel_id)), ("name", dq(str(item.get("name") or channel_id)))])
+    ref.fa.set_flow_style()
+    target = None
+    for key, _, _, e in rules.tier_entries(cfg):
+        if str(e.get("name") or "") == entry_name:
+            target = (key, e)
+            break
+    if target is None and tier not in tiers:
+        raise ValueError(f"分類が正しくありません: {tier}")
+    if target is not None:
+        key = target[0]
+        where = f"{key} の「{entry_name}」に追加"
+    else:
+        key = tier
+        where = f"{tier} に新しい項目「{entry_name}」を作成"
+    if dry_run:
+        return where
+    # ignore_channels から外す（行末のコメントの2行目以降は、次の項目の前に書いたものなので前の項目に付け替える）
+    tok, first, sep, rest = _review_comment(seq, i)
+    del seq[i]
+    if rest and i > 0:
+        prev = (seq.ca.items.get(i - 1) or [None])[0]
+        if prev is not None:
+            prev.value = prev.value.rstrip("\n") + "\n" + rest
+    if target is not None:
+        node = _find_entry_node(cfg, key, entry_name)
+        chans = node.get("channels")
+        if chans is None:
+            from ruamel.yaml.comments import CommentedSeq as CS
+            chans = CS()
+            node["channels"] = chans
+        chans.append(ref)
+    else:
+        lst = cfg.doc.get(key)
+        if not isinstance(lst, CommentedSeq):
+            lst = CommentedSeq()
+            cfg.doc[key] = lst
+        from ruamel.yaml.comments import CommentedSeq as CS
+        chans = CS([ref])
+        lst.append(CommentedMap([("name", dq(entry_name)), ("channels", chans)]))
+    _mark_dirty(cfg)
+    return where
+
+
+def _find_entry_node(cfg: Config, key: str, name: str):
+    for e in cfg.doc.get(key) or []:
+        if str(e.get("name") or "") == name:
+            return e
+    raise ValueError(f"{key} に「{name}」がありません")
+
+
+def _mark_dirty(cfg: Config) -> None:
+    from .store import _plain_tree
+    cfg.raw = _plain_tree(cfg.doc)
+    cfg.dirty = True

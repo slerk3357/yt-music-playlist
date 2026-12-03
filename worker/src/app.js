@@ -199,6 +199,30 @@ export async function syncDecisionsRoute(c) {
   return json({ version: 1, decisions: await log.list() });
 }
 
+/**
+ * POST /api/review/channel {channel, action: watch|keep|none, tier, entry}
+ * 要確認のチャンネル（ignore_channels に自動で入れたもの）を、監視対象にする（3分類の項目へ）か、確認済みにする。
+ * 次の同期が config.yaml に反映する。
+ */
+export async function reviewChannelRoute(c) {
+  const log = c.get("decisions");
+  if (!log) return json({ error: "決定の保存先（D1）が使えません" }, 503);
+  if (c.req.header("Origin") !== new URL(c.req.url).origin) return json({ error: "送信元が違います" }, 403);
+  if (!String(c.req.header("Content-Type") || "").startsWith("application/json")) {
+    return json({ error: "JSON で送ってください" }, 415);
+  }
+  const body = (await c.req.json().catch(() => null)) || {};
+  const { review } = c.get("data");
+  // 今の要確認の一覧にあるチャンネルだけを受け付ける
+  const item = (review.items || []).find((it) => it.kind === "channel" && it.id === body.channel);
+  if (!item) return json({ error: "このチャンネルは今の要確認の一覧にありません（ページを読み込み直してください）" }, 404);
+  const r = await log.decideChannel(item.id, body.action, {
+    name: item.name || null, tier: body.tier, entry: body.entry, by: c.get("email") || null,
+  });
+  if (!r.ok) return json({ error: r.error, record: r.record ?? null }, r.status);
+  return json({ record: r.record, label: stateLabel(r.record) });
+}
+
 /** POST /api/sync/ack 毎日の同期が反映結果を返す {results: [...]} */
 export async function syncAckRoute(c) {
   const log = c.get("decisions");

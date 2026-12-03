@@ -30,6 +30,8 @@ APPLIED_FIELDS = ("applied_at", "result", "error")
 # 再生リストに入れる決定。add：提案先に追加 / misc：提案先ではなく「その他の曲」に追加 /
 # other：提案先ではなく、選んだ別の再生リスト（dest）に追加。misc と other は、もとの提案先にはもう提案しない
 ADD_ACTIONS = ("add", "misc", "other")
+# 要確認のチャンネルへの指示の記録（提案の決定と同じ表に、target をこの値にして入れる。video はチャンネルID）
+CHANNEL_TARGET = "channel:review"
 
 
 class RemoteError(Exception):
@@ -156,6 +158,11 @@ class Decisions:
     def pending_adds(self) -> list[dict]:
         """まだ反映していない「追加」「その他の曲に追加」（misc）「別の再生リストに追加」（other）。"""
         return [r for r in self.records.values() if r.get("action") in ADD_ACTIONS and not r.get("applied_at")]
+
+    def pending_channels(self) -> list[dict]:
+        """まだ反映していない、要確認のチャンネルへの指示（target が channel:review。watch：監視対象にする / keep：確認済み）。"""
+        return [r for r in self.records.values()
+                if r.get("target") == CHANNEL_TARGET and r.get("action") in ("watch", "keep") and not r.get("applied_at")]
 
     def pending_rejects(self) -> list[dict]:
         return [r for r in self.records.values() if r.get("action") == "reject" and not r.get("applied_at")]

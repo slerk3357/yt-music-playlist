@@ -1113,3 +1113,38 @@ def test_reports_are_kept_with_datetime_names(tmp_path):
     assert files == ["2025/12/2025-12-31T0417-sync.md", "2026/01/2026-01-10T0400-sync-2.md",
                      "2026/01/2026-01-10T0400-sync.md", "2026/01/2026-01-11T0400-create.md", "suggestions.md"]
     assert not (tmp_path / "reports/latest.md").exists()
+
+
+def test_review_channel_instructions_from_worker(tmp_path):
+    """要確認のチャンネルへの指示：watch は3分類の項目に移す（同じ名前の項目があれば足す）、keep はコメントを消す。"""
+    import json
+    X, Y, Z = C("x"), C("y"), C("z")
+    yt = setup(tmp_path, CONFIG + f"""ignore_channels:
+  - {{id: "{X}", name: "新人X"}} # 要確認（2026-01-01 自動追加：「その他の曲」の「曲」 https://youtu.be/n1）
+  - {{id: "{Y}", name: "新人Y"}} # 要確認（2026-01-01 自動追加）
+  - {{id: "{Z}", name: "新人Z"}} # 要確認（2026-01-01 自動追加）
+  # 末尾のコメント
+""")
+    remote = FakeRemote([
+        D_("channel:review", X, "watch", dest="occasional", dest_name="新人X", title="新人X"),
+        D_("channel:review", Y, "watch", dest="favorites", dest_name="ボブ", title="新人Y"),   # 既存の項目に足す
+        D_("channel:review", Z, "keep", title="新人Z"),
+    ])
+    text = run(yt=yt, now=day(1, 10), remote=remote, **kw(tmp_path))
+    cfg = Config(tmp_path / "config.yaml")
+    assert rules.validate(cfg) == []
+    occ = {e["name"]: e for e in cfg.list("occasional")}
+    assert occ["新人X"]["channels"] == [{"id": X, "name": "新人X"}]
+    bob = next(e for e in cfg.list("favorites") if e["name"] == "ボブ")
+    assert {"id": Y, "name": "新人Y"} in bob["channels"]
+    ign = [r["id"] for r in cfg.list("ignore_channels")]
+    assert ign == [Z]
+    raw = (tmp_path / "config.yaml").read_text(encoding="utf-8")
+    assert "新人Z" in raw and "# 要確認（2026-01-01 自動追加）" not in raw.split("新人Z")[1].split("\n")[0]
+    assert "# 末尾のコメント" in raw
+    assert "要確認のチャンネルを監視対象にした" in text and "確認済みにした" in text
+    acks = {a["video"]: a["result"] for a in remote.acks[-1]}
+    assert acks == {X: "applied", Y: "applied", Z: "applied"}
+    review = json.loads((tmp_path / "data/mix/review.json").read_text(encoding="utf-8"))
+    assert review["items"] == []
+    assert {"tier": "occasional", "name": "新人X"} in review["entries"]

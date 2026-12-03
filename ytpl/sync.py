@@ -81,12 +81,14 @@ def write_suggestions(md_path: Path, json_path: Path, suggestions: dict, now: da
     json_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
-def write_review(path: Path, items: list[dict], now: datetime) -> None:
-    """config.yaml で「# 要確認」が付いている項目を、Worker 用（JSON）に書き出す。"""
+def write_review(path: Path, items: list[dict], now: datetime, entries: list[dict] | None = None) -> None:
+    """config.yaml で「# 要確認」が付いている項目を、Worker 用（JSON）に書き出す。
+    entries は3分類の項目 [{tier, name}]（Worker で「管理対象にする」ときに、追加先として選ぶ）。"""
     import json
 
     path.parent.mkdir(parents=True, exist_ok=True)
-    lines = ["{", '  "version": 1,', f'  "generated_at": {json.dumps(now.isoformat(timespec="seconds"))},', '  "items": [']
+    lines = ["{", '  "version": 1,', f'  "generated_at": {json.dumps(now.isoformat(timespec="seconds"))},',
+             f'  "entries": {json.dumps(entries or [], ensure_ascii=False, separators=(",", ":"))},', '  "items": [']
     rows = [json.dumps(it, ensure_ascii=False, separators=(",", ":")) for it in items]
     lines += [f"    {r}{',' if n < len(rows) - 1 else ''}" for n, r in enumerate(rows)]
     lines += ["  ]", "}"]
@@ -139,6 +141,29 @@ def archive_old_reports(rdir: Path) -> None:
         dest = report_file(rdir, when, kind)
         dest.parent.mkdir(parents=True, exist_ok=True)
         old.rename(dest)
+
+
+def apply_channel_instructions(cfg: Config, decisions: Decisions, rep: Report, now: datetime, dry_run: bool) -> None:
+    """要確認のチャンネルへの指示を反映する。
+    watch：ignore_channels から3分類の項目に移す（dest は分類、dest_name は項目の名前。同じ名前の項目があればそこに足す）
+    keep ：監視しないまま「# 要確認」のコメントを消す（確認済み）"""
+    from .pull_config import confirm_ignored_channel, watch_channel
+    at = now.isoformat(timespec="seconds")
+    for rec in decisions.pending_channels():
+        ch, name = rec["video"], rec.get("title") or rec["video"]
+        try:
+            if rec["action"] == "watch":
+                where = watch_channel(cfg, ch, rec.get("dest") or "", rec.get("dest_name") or "", dry_run=dry_run)
+                rep.add("要確認のチャンネルを監視対象にした" + ("（予定）" if dry_run else ""), f"{name}（{ch}）→ {where}")
+            else:
+                confirm_ignored_channel(cfg, ch, dry_run=dry_run)
+                rep.add("要確認のチャンネルを確認済みにした（監視しない）" + ("（予定）" if dry_run else ""), f"{name}（{ch}）")
+            if not dry_run:
+                decisions.mark(rec, "applied", at)
+        except ValueError as e:
+            if not dry_run:
+                decisions.mark(rec, "invalid", at, str(e))
+            rep.add("要確認のチャンネルへの指示を反映できなかった", f"{name}（{ch}）: {e}")
 
 
 def cleanup_list(targets, pids: dict, fixed: dict, ledger: Ledger, catalog: Catalog, ignored: set) -> list[dict]:
@@ -477,7 +502,8 @@ def run(config_path="config.yaml", data_dir="data", report_dir="reports",
             rp.write_text(text, encoding="utf-8")
             # 「# 要確認」の項目（Worker の「要確認」画面用）。作成だけの実行でも書く（未登録の再生リストが増えるため）
             from .pull_config import review_items
-            write_review(data / "mix" / "review.json", review_items(cfg), now)
+            write_review(data / "mix" / "review.json", review_items(cfg), now,
+                         [{"tier": key, "name": str(e.get("name") or "")} for key, _, _, e in rules.tier_entries(cfg)])
             if not create_only:
                 misc = {"id": pids["misc"], "name": fixed["misc"].name} if pids.get("misc") else None
                 write_suggestions(rdir / "suggestions.md", data / "mix" / "suggestions.json",
@@ -513,6 +539,11 @@ def run(config_path="config.yaml", data_dir="data", report_dir="reports",
             remote_ok = True
         except RemoteError as e:
             rep.add("警告", f"追加の提案の決定を Worker から読めませんでした（手元の記録だけで続けます）: {e}")
+
+    # 1d. 要確認のチャンネルへの指示（ミックスAPIの「要確認」画面で選んだもの）を config.yaml に反映する
+    #     監視対象にしたチャンネルは、このあとの読み取りから監視する
+    apply_channel_instructions(cfg, decisions, rep, now, dry_run)
+    roles = rules.channel_roles(cfg)
 
     fixed = rules.fixed_playlists(cfg)
     ignored = rules.ignored_playlist_ids(cfg)

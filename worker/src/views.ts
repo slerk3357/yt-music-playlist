@@ -1,6 +1,6 @@
 // 画面（pages/ の React コンポーネント）に渡すデータを作る。ページの loader（*.server.ts）から使う。
 // React に依存しない普通の関数なので、node --test でそのまま確かめられる。
-import { ADD_ACTIONS, isFixed, stateLabel } from "./decisions.js";
+import { ADD_ACTIONS, CHANNEL_TARGET, isFixed, stateLabel } from "./decisions.js";
 import { MAX_VIDEOS } from "./mix.js";
 
 // 同期が書き出すデータ（data/mix/suggestions.json・review.json・index.json）の形
@@ -16,7 +16,7 @@ export type Suggestions = {
   cleanup?: { name: string; id: string; items: { id: string; title?: string; channel?: string; reason?: string }[] }[];
 };
 export type ReviewItem = { kind: string; id: string; name?: string; note?: string; section?: string; video?: string };
-export type Review = { version: number; generated_at: string | null; items: ReviewItem[] };
+export type Review = { version: number; generated_at: string | null; items: ReviewItem[]; entries?: { tier: string; name: string }[] };
 export type MixIndex = {
   generated_at?: string | null;
   playlists?: { id: string; name: string; kind?: string; videos?: string[] }[];
@@ -180,17 +180,24 @@ export const REVIEW_KINDS = {
 };
 
 /** 要確認（config.yaml で「# 要確認」が付いている項目） */
-export function reviewView(review: Review) {
+export function reviewView(review: Review, decisions: Decisions | null = null) {
   const items = review.items || [];
   return {
     generatedAt: review.generated_at || null,
     total: items.length,
+    // チャンネルを監視対象にするときの追加先（既存の項目）。新しい項目も作れる
+    entries: (review.entries || []).map((e) => ({ tier: e.tier, name: e.name })),
+    canDecide: !!decisions,
     sections: Object.entries(REVIEW_KINDS).map(([kind, k]) => ({
       kind, title: k.title, about: k.about, todo: k.todo,
       items: items.filter((it) => it.kind === kind).map((it) => ({
         id: it.id, name: it.name || it.id, note: it.note || "", url: k.link(it.id),
         // 理由になった曲（config.yaml のコメントにあるリンク）
         videoUrl: it.video ? `https://youtu.be/${encodeURIComponent(it.video)}` : null,
+        ...(() => {
+          const rec = kind === "channel" && decisions ? decisions.get(`${CHANNEL_TARGET}:${it.id}`) : null;
+          return { action: rec?.action || "", tier: String(rec?.dest || ""), entry: String(rec?.dest_name || ""), label: stateLabel(rec) };
+        })(),
       })),
     })).filter((s) => s.items.length),
   };

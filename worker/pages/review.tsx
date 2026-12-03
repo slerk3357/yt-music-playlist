@@ -1,10 +1,90 @@
 // 要確認：config.yaml で「# 要確認」が付いている項目（同期が data/mix/review.json に書き出したもの）
-import { ExternalLink, PlayCircle } from 'lucide-react';
+import { Check, ExternalLink, EyeOff, PlayCircle, Undo2 } from 'lucide-react';
+import { useState } from 'react';
+import { Button } from '../src/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../src/components/ui/card';
+import { Input } from '../src/components/ui/input';
+import { NativeSelect } from '../src/components/ui/native-select';
 import { PageHeader, asOf } from '../src/components/page-header';
 import type { Props } from './review.server';
 
-export default function Review({ generatedAt, total, sections }: Props) {
+type Item = Props['sections'][number]['items'][number];
+type Entry = Props['entries'][number];
+
+const TIERS = [
+  { key: 'top_favorites', label: '特にお気に入り（top_favorites）' },
+  { key: 'favorites', label: 'お気に入り（favorites）' },
+  { key: 'occasional', label: 'ときどき（occasional）' },
+];
+const NEW = '__new__';
+
+// チャンネルを監視対象にする（既存の項目に足す・新しい項目を作る）か、監視しないまま確認済みにする
+function ChannelActions({ it, entries }: { it: Item; entries: Entry[] }) {
+  const [state, setState] = useState({ action: it.action, label: it.label, busy: false, error: '' });
+  const [target, setTarget] = useState(it.action === 'watch' && entries.some((e) => e.name === it.entry) ? it.entry : NEW);
+  const [tier, setTier] = useState(it.tier || 'occasional');
+  const [name, setName] = useState(it.action === 'watch' && it.entry ? it.entry : it.name);
+  const send = async (action: string) => {
+    setState((s) => ({ ...s, busy: true, error: '' }));
+    const existing = entries.find((e) => e.name === target);
+    const body = action === 'watch'
+      ? { channel: it.id, action, tier: existing ? existing.tier : tier, entry: existing ? existing.name : name.trim() }
+      : { channel: it.id, action };
+    try {
+      const res = await fetch('/api/review/channel', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin', body: JSON.stringify(body),
+      });
+      const r = (await res.json().catch(() => ({}))) as { error?: string; record?: { action: string } | null; label?: string };
+      if (!res.ok) throw new Error(r.error || String(res.status));
+      setState({ action: r.record?.action ?? '', label: r.label ?? '', busy: false, error: '' });
+    } catch (e) {
+      setState((s) => ({ ...s, busy: false, error: `送信できませんでした: ${(e as Error).message}` }));
+    }
+  };
+  const decided = !!state.action && state.action !== 'none';
+  return (
+    <div className="mt-2 space-y-2 rounded-lg border p-3">
+      <div className="grid gap-2 sm:grid-cols-2">
+        <NativeSelect value={target} onChange={(e) => setTarget(e.target.value)} aria-label="追加先の項目" disabled={state.busy}>
+          <option value={NEW}>新しい項目を作る</option>
+          {TIERS.map((t) => (
+            <optgroup key={t.key} label={t.label}>
+              {entries.filter((e) => e.tier === t.key).map((e) => (
+                <option key={e.name} value={e.name}>「{e.name}」に足す</option>
+              ))}
+            </optgroup>
+          ))}
+        </NativeSelect>
+        {target === NEW && (
+          <NativeSelect value={tier} onChange={(e) => setTier(e.target.value)} aria-label="分類" disabled={state.busy}>
+            {TIERS.map((t) => <option key={t.key} value={t.key}>{t.label}</option>)}
+          </NativeSelect>
+        )}
+      </div>
+      {target === NEW && (
+        <Input value={name} onChange={(e) => setName(e.target.value)} maxLength={100} aria-label="新しい項目の名前" placeholder="項目の名前（人の名前など）" disabled={state.busy} />
+      )}
+      <div className="flex flex-wrap items-center gap-2">
+        <Button size="sm" disabled={state.busy || (target === NEW && !name.trim())} onClick={() => send('watch')}>
+          <Check />監視対象にする
+        </Button>
+        <Button size="sm" variant="outline" disabled={state.busy || state.action === 'keep'} onClick={() => send('keep')}>
+          <EyeOff />監視しないまま確認済みにする
+        </Button>
+        {decided && (
+          <Button size="sm" variant="ghost" disabled={state.busy} onClick={() => send('none')}>
+            <Undo2 />取り消し
+          </Button>
+        )}
+      </div>
+      <p className={`text-xs ${state.error ? 'text-destructive' : 'text-muted-foreground'}`}>
+        {state.busy ? '送信中…' : state.error || state.label || '次の同期で config.yaml に反映します（監視対象にしたチャンネルは、その同期から読み取ります）。'}
+      </p>
+    </div>
+  );
+}
+
+export default function Review({ generatedAt, total, sections, entries, canDecide }: Props) {
   return (
     <>
       <PageHeader title="要確認">
@@ -42,6 +122,7 @@ export default function Review({ generatedAt, total, sections }: Props) {
                           <PlayCircle className="size-4" />理由の曲を YouTube で開く
                         </a>
                       )}
+                      {s.kind === 'channel' && canDecide && <ChannelActions it={it} entries={entries} />}
                     </li>
                   ))}
                 </ul>
