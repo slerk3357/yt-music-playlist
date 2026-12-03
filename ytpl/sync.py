@@ -47,7 +47,8 @@ def _label(v: dict | None, vid: str) -> str:
 
 
 def write_suggestions(md_path: Path, json_path: Path, suggestions: dict, now: datetime, misc: dict | None = None,
-                      hand: list | None = None, destinations: list | None = None) -> None:
+                      hand: list | None = None, destinations: list | None = None,
+                      cleanup: list | None = None) -> None:
     """追加の提案を、読む用（Markdown）と Worker 用（JSON）に書き出す。"""
     import json
 
@@ -72,7 +73,8 @@ def write_suggestions(md_path: Path, json_path: Path, suggestions: dict, now: da
     lines = ["{", f'  "version": 1,', f'  "generated_at": {json.dumps(out["generated_at"])},',
              f'  "misc": {json.dumps(misc, ensure_ascii=False)},',
              f'  "destinations": {json.dumps(destinations or [], ensure_ascii=False, separators=(",", ":"))},',
-             f'  "hand": {json.dumps(hand or [], ensure_ascii=False, separators=(",", ":"))},', '  "groups": [']
+             f'  "hand": {json.dumps(hand or [], ensure_ascii=False, separators=(",", ":"))},',
+             f'  "cleanup": {json.dumps(cleanup or [], ensure_ascii=False, separators=(",", ":"))},', '  "groups": [']
     gs = [json.dumps(g, ensure_ascii=False, separators=(",", ":")) for g in groups]
     lines += [f"    {g}{',' if n < len(gs) - 1 else ''}" for n, g in enumerate(gs)]
     lines += ["  ]", "}"]
@@ -111,6 +113,48 @@ def refresh_upcoming(yt: YouTube, catalog: Catalog, rep: Report) -> list[str]:
             rep.add("プレミア公開・ライブが終わった動画（新着として扱います）",
                     f"{v.get('title')} / {v.get('channel_title')} (https://youtu.be/{v['id']})")
     return done
+
+
+def cleanup_list(targets, pids: dict, fixed: dict, ledger: Ledger, catalog: Catalog, ignored: set) -> list[dict]:
+    """整理リスト（手で消してほしい曲）。[{name, id, items: [{id, title, channel, reason}]}]。
+    このシステムは動画を消さないので、ここに挙げた曲は、利用者が YouTube で元の再生リストから消す。
+    消されたかは次のバックアップで分かり、消えていればこの一覧からも消える。"""
+    names: dict[str, str] = {}
+    song_pids: list[str] = []
+    for tg in targets:
+        pid = pids.get(tg.pl.key)
+        if pid and pid not in ignored:
+            names[pid] = tg.pl.name
+            if tg.pl.key.startswith("song:"):
+                song_pids.append(pid)
+    unsorted_pid, misc_pid = pids.get("unsorted"), pids.get("misc")
+    if misc_pid:
+        names[misc_pid] = fixed["misc"].name
+    present = {pid: {e["video_id"] for e in ledger.present(pid)} for pid in names}
+
+    def item(e: dict, reason: str) -> dict:
+        v = catalog.get(e["video_id"]) or {}
+        return {"id": e["video_id"], "title": v.get("title") or e.get("title") or e["video_id"],
+                "channel": v.get("channel_title") or e.get("channel_title"), "reason": reason}
+
+    out = []
+    if misc_pid:
+        items = []
+        for e in ledger.present(misc_pid):
+            songs = [names[p] for p in song_pids if e["video_id"] in present[p]]
+            if songs:
+                items.append(item(e, f"お気に入りの曲「{'」「'.join(songs)}」に入っています"))
+        if items:
+            out.append({"name": fixed["misc"].name, "id": misc_pid, "items": items})
+    if unsorted_pid:
+        items = []
+        for e in ledger.present(unsorted_pid):
+            where = [n for p, n in names.items() if p != unsorted_pid and e["video_id"] in present[p]]
+            if where:
+                items.append(item(e, f"「{'」「'.join(where)}」に仕分け済みです"))
+        if items:
+            out.append({"name": fixed["unsorted"].name, "id": unsorted_pid, "items": items})
+    return out
 
 
 def handles_of(state: dict) -> dict[str, list[str]]:
@@ -378,6 +422,7 @@ def run(config_path="config.yaml", data_dir="data", report_path="reports/latest.
     unsorted_add: set[str] = set()
     suggestions: dict[str, dict] = {}   # 提案先の key -> {"name", "id", "items": [...]}
     destinations: list[dict] = []       # 「別の再生リストに追加」で選べる追加先 [{"id", "name"}]
+    cleanup_groups: list[dict] = []     # 整理リスト：手で消してほしい曲 [{"name", "id", "items": [...]}]
 
     def resolve(pl: rules.PL) -> str | None:
         """再生リストIDを決める（名前では探さない）。"""
@@ -410,7 +455,7 @@ def run(config_path="config.yaml", data_dir="data", report_path="reports/latest.
                 misc = {"id": pids["misc"], "name": fixed["misc"].name} if pids.get("misc") else None
                 write_suggestions(rp.with_name("suggestions.md"), data / "mix" / "suggestions.json",
                                   suggestions, now, misc=misc, hand=list(hand_groups.values()),
-                                  destinations=destinations)
+                                  destinations=destinations, cleanup=cleanup_groups)
         if os.environ.get("GITHUB_STEP_SUMMARY"):
             with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as f:
                 f.write(text + "\n")
@@ -883,6 +928,14 @@ def run(config_path="config.yaml", data_dir="data", report_path="reports/latest.
                                       channel=v.get("channel_title") or it.get("channel"), reason=why)
                 rep.add("設定の変更で提案から外れたため、自動で却下にした曲",
                         f"{tg.pl.name} ← {_label(catalog.get(vid), vid)}（{'、'.join(hit)}）")
+
+    # 8d. 整理リスト：元の再生リストから手で消してほしい曲（システムは消さない）
+    #   - 「その他の曲」にあるが、お気に入りの曲（songs。昇格した曲を含む）の再生リストにも入った曲
+    #   - 「未仕分け」にあるが、ほかの管理している再生リストに仕分け済みの曲
+    cleanup_groups[:] = cleanup_list(targets, pids, fixed, ledger, catalog, ignored)
+    for g in cleanup_groups:
+        rep.add("整理してほしい曲（元の再生リストから手で消してください。ミックスAPIの「整理リスト」）",
+                f"{g['name']}: {len(g['items'])} 曲")
 
     # 9. すでに再生リスト内にある重複（自動では消さず、レポートのみ）
     if cfg.section("dedupe")["enabled"]:

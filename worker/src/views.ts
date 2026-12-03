@@ -12,6 +12,8 @@ export type Suggestions = {
   misc: { id: string; name: string } | null;
   // 「別の再生リストに追加」で選べる追加先（管理している再生リスト。未仕分け・却下は除く）
   destinations?: { id: string; name: string }[];
+  // 整理リスト：元の再生リストから手で消してほしい曲（同期が書き出す）
+  cleanup?: { name: string; id: string; items: { id: string; title?: string; channel?: string; reason?: string }[] }[];
 };
 export type ReviewItem = { kind: string; id: string; name?: string; note?: string; section?: string; video?: string };
 export type Review = { version: number; generated_at: string | null; items: ReviewItem[] };
@@ -34,7 +36,7 @@ export type DecisionRecord = {
 };
 export type Decisions = Map<string, DecisionRecord>;
 
-export const EMPTY_SUGGESTIONS: Suggestions = { version: 1, generated_at: null, groups: [], hand: [], misc: null, destinations: [] };
+export const EMPTY_SUGGESTIONS: Suggestions = { version: 1, generated_at: null, groups: [], hand: [], misc: null, destinations: [], cleanup: [] };
 export const EMPTY_REVIEW: Review = { version: 1, generated_at: null, items: [] };
 
 /** 提案先の再生リストID -> {group, n, items: Map(動画ID -> 提案)} */
@@ -91,7 +93,9 @@ export function menuView({ index, sug, review }: { index: MixIndex; sug: Suggest
     tops: (index.top_favorites || []).map((g) => ({
       name: g.name, href: `/top/${encodeURIComponent(g.name)}`, playlists: g.playlists.length,
     })),
-    counts: { suggestions: count(sug.groups), hand: count(sug.hand), review: (review.items || []).length },
+    counts: {
+      suggestions: count(sug.groups), hand: count(sug.hand), review: (review.items || []).length, cleanup: count(sug.cleanup),
+    },
   };
 }
 
@@ -227,4 +231,25 @@ export function managedIds(index: MixIndex): Set<string> {
   const s = new Set<string>();
   for (const p of index.playlists || []) for (const v of p.videos || []) s.add(v);
   return s;
+}
+
+/** 整理リスト（元の再生リストから手で消してほしい曲） */
+export function cleanupView(sug: Suggestions) {
+  const groups = sug.cleanup || [];
+  return {
+    generatedAt: sug.generated_at || null,
+    total: count(groups),
+    groups: groups.map((g, n) => ({
+      n,
+      name: g.name,
+      playlistUrl: `https://www.youtube.com/playlist?list=${encodeURIComponent(g.id)}`,
+      opens: chunks(g.items.length).map(({ p, from, to }) => ({
+        from, to, youtube: `/cleanup/${n}?p=${p}&to=youtube`, music: `/cleanup/${n}?p=${p}&to=music`,
+      })),
+      items: g.items.map((it) => ({
+        id: it.id, title: it.title || it.id, channel: it.channel || "", reason: it.reason || "",
+        url: `https://youtu.be/${encodeURIComponent(it.id)}`,
+      })),
+    })),
+  };
 }

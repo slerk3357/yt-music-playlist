@@ -1,9 +1,10 @@
 // 手で追加してほしい曲（クォータが足りない日に、API で入れる代わりに一時リストで渡す分）。
 // 保存は YouTube アプリで行う（一時リストをまとめて再生リストに保存できる）
-import { ExternalLink, MonitorPlay, Smartphone } from 'lucide-react';
+import { ExternalLink, MonitorPlay } from 'lucide-react';
 import { Button } from '../../src/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../../src/components/ui/card';
 import { PageHeader, asOf } from '../../src/components/page-header';
+import { AppLink } from '../../src/components/app-link';
 import type { Props } from './index.server';
 
 export default function Hand({ generatedAt, total, groups }: Props) {
@@ -39,14 +40,9 @@ export default function Hand({ generatedAt, total, groups }: Props) {
                   <div key={o.youtube} className="flex flex-wrap items-center gap-2">
                     <span className="w-28 text-sm font-medium">{o.from}〜{o.to}曲目</span>
                     <Button asChild size="sm">
-                      <a href={o.youtube}>
+                      <AppLink href={o.youtube}>
                         <MonitorPlay />YouTube アプリで開く
-                      </a>
-                    </Button>
-                    <Button asChild size="sm" variant="outline">
-                      <a href={o.intent}>
-                        <Smartphone />Android の YouTube アプリで開く
-                      </a>
+                      </AppLink>
                     </Button>
                   </div>
                 ))}

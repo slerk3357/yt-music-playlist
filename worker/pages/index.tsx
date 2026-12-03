@@ -1,6 +1,7 @@
 // メニュー：ミックスを開くリンクと、管理画面への入り口
 import { Link } from '@void/react';
-import { ClipboardCheck, Hand, ListChecks, ListMusic, ListPlus, MonitorPlay, Shuffle, Star } from 'lucide-react';
+import { ClipboardCheck, Eraser, Hand, ListChecks, ListMusic, ListPlus, MonitorPlay, Shuffle, Star } from 'lucide-react';
+import { AppLink } from '../src/components/app-link';
 import type { ReactNode } from 'react';
 import { Alert, AlertDescription, AlertTitle } from '../src/components/ui/alert';
 import { Badge } from '../src/components/ui/badge';
@@ -21,14 +22,14 @@ function MixLink({ href, icon, label, note }: { href: string; icon: ReactNode; l
       </span>
       <span className="flex shrink-0 flex-col gap-1.5 sm:flex-row">
         <Button asChild size="sm">
-          <a href={href} aria-label={`${label} を YouTube Music で開く`}>
+          <AppLink href={href} aria-label={`${label} を YouTube Music で開く`}>
             <ListMusic />Music
-          </a>
+          </AppLink>
         </Button>
         <Button asChild size="sm" variant="outline">
-          <a href={`${href}${join}to=youtube`} aria-label={`${label} を YouTube で開く`}>
+          <AppLink href={`${href}${join}to=youtube`} aria-label={`${label} を YouTube で開く`}>
             <MonitorPlay />YouTube
-          </a>
+          </AppLink>
         </Button>
       </span>
     </div>
@@ -61,6 +62,15 @@ export default function Menu({ generatedAt, playlists, videos, tops, counts }: P
             <AlertTitle>手で追加してほしい曲が {counts.hand} 曲あります</AlertTitle>
             <AlertDescription>
               <Link href="/hand" className="underline underline-offset-4">手順と一時リストを開く</Link>
+            </AlertDescription>
+          </Alert>
+        )}
+        {counts.cleanup > 0 && (
+          <Alert variant="warning">
+            <Eraser />
+            <AlertTitle>整理してほしい曲が {counts.cleanup} 曲あります</AlertTitle>
+            <AlertDescription>
+              <Link href="/cleanup" className="underline underline-offset-4">整理リストを開く</Link>
             </AlertDescription>
           </Alert>
         )}
@@ -111,14 +121,13 @@ export default function Menu({ generatedAt, playlists, videos, tops, counts }: P
         <CardContent className="space-y-1 px-2">
           <ManageLink href="/suggestions" icon={<ListPlus className="size-4" />} label="追加の提案" count={counts.suggestions} unit="件" />
           <ManageLink href="/hand" icon={<Hand className="size-4" />} label="手で追加してほしい曲" count={counts.hand} unit="曲" />
+          <ManageLink href="/cleanup" icon={<Eraser className="size-4" />} label="整理リスト（手で消してほしい曲）" count={counts.cleanup} unit="曲" />
           <ManageLink href="/review" icon={<ClipboardCheck className="size-4" />} label="要確認" count={counts.review} unit="件" />
         </CardContent>
       </Card>
 
       <p className="text-muted-foreground mt-6 text-xs">
-        Android でブラウザが開く場合は、URL に <code>?app=intent</code> を付けてください（
-        <a href="/random?app=intent" className="underline underline-offset-4">完全ランダム（Android アプリを指定）</a>）。
-        YouTube で開くときは <code>to=youtube</code> です。
+        Android では、押したボタンのアプリ（YouTube Music / YouTube）を指定して開きます。
       </p>
     </>
   );

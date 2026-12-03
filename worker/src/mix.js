@@ -96,10 +96,14 @@ export function youtubeUrl({ v, list }) {
   return `https://www.youtube.com/watch?v=${encodeURIComponent(v)}&list=${encodeURIComponent(list)}`;
 }
 
-/** Android でブラウザが開いてしまう場合の intent:// 形式。package を省くと YouTube Music。 */
+/**
+ * Android で、開くアプリを指定する intent:// 形式。package を省くと YouTube Music。
+ * music.youtube.com の URL でも、端末の設定によっては YouTube アプリやブラウザが開くため。
+ * アプリが入っていなければ、ブラウザで元の URL を開く（S.browser_fallback_url）。
+ */
 export function intentUrl(target, pkg = YTM_PACKAGE) {
   const rest = target.replace(/^https:\/\//, "");
-  return `intent://${rest}#Intent;scheme=https;package=${pkg};end`;
+  return `intent://${rest}#Intent;scheme=https;package=${pkg};S.browser_fallback_url=${encodeURIComponent(target)};end`;
 }
 
 /** 文字列の比較（長さ以外の情報を漏らしにくい形）。 */

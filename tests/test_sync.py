@@ -1059,3 +1059,25 @@ def test_suggestion_excluded_by_new_exclude_channels_is_auto_rejected(tmp_path):
     cfg_path.write_text(base, encoding="utf-8")       # 設定を戻しても、もう提案しない
     run(yt=yt, now=day(1, 13), remote=None, **kw(tmp_path))
     assert ("その他アリス", "c7") not in sug()
+
+
+def test_cleanup_list_for_manual_removal(tmp_path):
+    """整理リスト：「その他の曲」にあってお気に入りの曲の再生リストにも入った曲と、「未仕分け」にあって仕分け済みの曲。
+    システムは消さず、ミックスAPIとレポートで知らせる。消されたら一覧から消える。"""
+    import json
+    yt = setup(tmp_path)
+    yt.pl["PLmisc"]["items"].append("a2")         # 「星の歌」にも入る曲が、その他の曲にもある
+    yt.pl["PLunsorted"]["items"].append("a1")     # アリスチャンネルに入る曲が、未仕分けにも残っている
+    text = run(yt=yt, now=day(1, 10), remote=None, **kw(tmp_path))
+    cl = json.loads((tmp_path / "data/mix/suggestions.json").read_text(encoding="utf-8"))["cleanup"]
+    by = {g["name"]: {it["id"]: it for it in g["items"]} for g in cl}
+    assert "a2" in by["その他の曲"] and "星の歌" in by["その他の曲"]["a2"]["reason"]
+    assert "a1" in by["未仕分け"] and "アリスチャンネル" in by["未仕分け"]["a1"]["reason"]
+    assert "整理してほしい曲" in text
+    assert "a2" in yt.pl["PLmisc"]["items"]          # システムは消さない
+    # 手で消したら、一覧から消える
+    yt.pl["PLmisc"]["items"].remove("a2")
+    yt.pl["PLunsorted"]["items"].remove("a1")
+    run(yt=yt, now=day(1, 11), remote=None, **kw(tmp_path))
+    cl = json.loads((tmp_path / "data/mix/suggestions.json").read_text(encoding="utf-8"))["cleanup"]
+    assert all(it["id"] not in ("a1", "a2") for g in cl for it in g["items"])

@@ -103,6 +103,24 @@ export async function handOpenRoute(c) {
 }
 
 /**
+ * GET /cleanup/<n>?p=0&to=music|youtube  整理リスト（n 番目の再生リストから手で消してほしい曲）を、50曲ずつ一時リストで開く。
+ * 既定は YouTube（消す作業はアプリの再生リストで行うため、まず曲を確かめる用）。
+ */
+export async function cleanupOpenRoute(c) {
+  const q = query(c);
+  const g = (c.get("data").sug.cleanup || [])[Number(c.req.param("n"))];
+  const page = pageOf(q);
+  const ids = g ? g.items.slice(page * MAX_VIDEOS, (page + 1) * MAX_VIDEOS).map((it) => it.id) : [];
+  if (ids.length === 0) return text("整理してほしい曲がありません", 404);
+  const temp = await tempList(c, ids);
+  let target;
+  if (q.to === "music") target = temp ? (q.app === "intent" ? intentUrl(musicUrl(temp)) : musicUrl(temp)) : watchVideosUrl(ids);
+  else target = temp ? (q.app === "intent" ? intentUrl(youtubeUrl(temp), YT_PACKAGE) : youtubeUrl(temp)) : watchVideosUrl(ids);
+  if (wantsJson(q)) return json({ name: g.name, videos: ids, temporary_list: temp?.list ?? null, open_url: target });
+  return redirect(target);
+}
+
+/**
  * GET /make?v=<動画ID>,<動画ID>,…&to=music|youtube 選んだ曲（管理している曲だけ・50曲まで・選んだ順）の一時リストを開く。
  * app=intent で Android のアプリを指定、format=json で URL だけを返す（画面の「リンクを作る」）。
  */

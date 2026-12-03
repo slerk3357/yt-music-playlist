@@ -8,6 +8,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../..
 import { NativeSelect } from '../../src/components/ui/native-select';
 import { Switch } from '../../src/components/ui/switch';
 import { PageHeader, asOf } from '../../src/components/page-header';
+import { AppLink } from '../../src/components/app-link';
 import { VideoThumb } from '../../src/components/video-thumb';
 import type { Props } from './index.server';
 
@@ -149,10 +150,10 @@ function GroupCard({ g, misc, dests, hide }: { g: Group; misc: Props['misc']; de
               return (
                 <span key={o.youtube} className="flex max-w-full flex-wrap gap-2">
                   <Button asChild size="sm" variant="outline" className={WRAP}>
-                    <a href={o.youtube}>まとめて YouTube で開く{range}</a>
+                    <AppLink href={o.youtube}>まとめて YouTube で開く{range}</AppLink>
                   </Button>
                   <Button asChild size="sm" variant="outline" className={WRAP}>
-                    <a href={o.music}>YouTube Music で開く{range}</a>
+                    <AppLink href={o.music}>YouTube Music で開く{range}</AppLink>
                   </Button>
                 </span>
               );

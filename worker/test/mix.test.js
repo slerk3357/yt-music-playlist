@@ -70,7 +70,8 @@ test("URL の組み立てと解析", () => {
   assert.equal(musicUrl(t), "https://music.youtube.com/watch?v=a1&list=TLGGabc");
   assert.equal(musicUrl(t, "list"), "https://music.youtube.com/playlist?list=TLGGabc");
   assert.equal(intentUrl(musicUrl(t)),
-    "intent://music.youtube.com/watch?v=a1&list=TLGGabc#Intent;scheme=https;package=com.google.android.apps.youtube.music;end");
+    "intent://music.youtube.com/watch?v=a1&list=TLGGabc#Intent;scheme=https;package=com.google.android.apps.youtube.music;"
+    + "S.browser_fallback_url=https%3A%2F%2Fmusic.youtube.com%2Fwatch%3Fv%3Da1%26list%3DTLGGabc;end");
   assert.ok(safeEqual("abc", "abc") && !safeEqual("abc", "abd") && !safeEqual("abc", "ab"));
 });
 
@@ -163,11 +164,11 @@ test("ビルド時の組み込み（embed-data.mjs）：data/mix/ がなけれ�
 test("ルートのファイル構成（Void の routes/）", () => {
   const paths = ROUTE_TABLE.map((r) => `${Object.keys(r.module).filter((k) => k === k.toUpperCase()).join(",")} ${r.path}`).sort();
   assert.deepEqual(paths, [
-    "GET /hand/:n", "GET /make", "GET /playlists", "GET /random", "GET /suggestions/:n", "GET /top/:name", "GET /api/catalog",
+    "GET /cleanup/:n", "GET /hand/:n", "GET /make", "GET /playlists", "GET /random", "GET /suggestions/:n", "GET /top/:name", "GET /api/catalog",
     "GET /api/sync/decisions", "POST /api/decide", "POST /api/sync/ack",
   ].sort());
   // 画面は pages/（React）
-  assert.deepEqual(PAGE_TABLE.map((p) => p.path).sort(), ["/", "/builder", "/hand", "/review", "/suggestions"]);
+  assert.deepEqual(PAGE_TABLE.map((p) => p.path).sort(), ["/", "/builder", "/cleanup", "/hand", "/review", "/suggestions"]);
   for (const p of PAGE_TABLE) assert.equal(typeof p.module.loader, "function", p.path);
 });
 
@@ -216,7 +217,7 @@ test("提案を YouTube の一時リストで開く（50曲ずつ）", async () 
   const music = await w.fetch(new Request("https://mix.example/suggestions/1?to=music"), ENV, CTX);
   assert.match(music.headers.get("location"), /^https:\/\/music\.youtube\.com\/watch/);
   const intent = await w.fetch(new Request("https://mix.example/suggestions/1?app=intent"), ENV, CTX);
-  assert.match(intent.headers.get("location"), /package=com\.google\.android\.youtube;end$/);
+  assert.match(intent.headers.get("location"), /package=com\.google\.android\.youtube;S\.browser_fallback_url=https%3A%2F%2Fwww\.youtube\.com%2F[^;]+;end$/);
   assert.equal((await w.fetch(new Request("https://mix.example/suggestions/9"), ENV, CTX)).status, 404);
 });
 
@@ -599,4 +600,24 @@ test("要確認：理由になった曲のリンク", async () => {
   const r = await props(createHandler(INDEX_DATA, SUG2, review), "/review");
   assert.equal(r.sections[0].items[0].videoUrl, "https://youtu.be/vid00000001");
   assert.equal(r.sections[1].items[0].videoUrl, null);
+});
+
+test("整理リスト：手で消してほしい曲を、再生リストごとに一覧し、50曲ずつ一時リストで開ける", async () => {
+  setupWorld();
+  const items = Array.from({ length: 51 }, (_, i) => ({ id: VID(i), title: `曲${i}`, channel: "c", reason: "お気に入りの曲「星」に入っています" }));
+  const sug = { ...SUG2, cleanup: [{ name: "その他の曲", id: "PLmiscX", items }] };
+  const w = createHandler(INDEX_DATA, sug);
+  assert.equal((await props(w, "/")).counts.cleanup, 51);
+  const v = await props(w, "/cleanup");
+  assert.equal(v.total, 51);
+  assert.deepEqual(v.groups[0].opens.map((o) => [o.from, o.to, o.youtube, o.music]), [
+    [1, 50, "/cleanup/0?p=0&to=youtube", "/cleanup/0?p=0&to=music"], [51, 51, "/cleanup/0?p=1&to=youtube", "/cleanup/0?p=1&to=music"]]);
+  assert.equal(v.groups[0].items[0].reason, "お気に入りの曲「星」に入っています");
+  const open = async (qs) => (await w.fetch(new Request(`https://mix.example/cleanup/0?${qs}`), ENV, CTX)).headers.get("Location");
+  assert.match(await open("p=0&to=youtube"), /^https:\/\/www\.youtube\.com\//);
+  assert.match(await open("p=0&to=music"), /^https:\/\/music\.youtube\.com\//);
+  // Android：開くアプリを指定し、入っていなければブラウザで開く
+  const intent = await open("p=1&to=music&app=intent");
+  assert.match(intent, /^intent:\/\/music\.youtube\.com\/.*package=com\.google\.android\.apps\.youtube\.music;S\.browser_fallback_url=https%3A%2F%2Fmusic\.youtube\.com/);
+  assert.equal((await w.fetch(new Request("https://mix.example/cleanup/5"), ENV, CTX)).status, 404);
 });

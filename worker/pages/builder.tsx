@@ -8,6 +8,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '../src/components/ui/c
 import { Input } from '../src/components/ui/input';
 import { NativeSelect } from '../src/components/ui/native-select';
 import { PageHeader, asOf } from '../src/components/page-header';
+import { useAndroid, withApp } from '../src/components/app-link';
 import { MAX_SELECTED, addAll, buildHaystack, search, shuffle } from '../src/builder.ts';
 import type { Catalog } from '../src/views.ts';
 
@@ -128,7 +129,8 @@ export default function Builder() {
       setMaking(false);
     }
   };
-  const openHref = (to: 'music' | 'youtube') => `/make?to=${to}&v=${selected.map(encodeURIComponent).join(',')}`;
+  const android = useAndroid();
+  const openHref = (to: 'music' | 'youtube') => withApp(`/make?to=${to}&v=${selected.map(encodeURIComponent).join(',')}`, android);
 
   return (
     <div className="pb-40">
