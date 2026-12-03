@@ -195,7 +195,11 @@ ROLE_ORDER = ["top", "favorite", "occasional", "official", "source"]
 # システムが使う決まった再生リスト（unsorted と misc は、id がなければ自動で作る）
 #   unsorted: 未仕分け（追加だけ）/ misc: その他の曲（人が入れる）
 #   rejected: 提案を却下（旧方式。今は Worker の画面で却下する。config.yaml に書いた場合だけ読む。自動では作らない）
-DEFAULT_NAMES = {"unsorted": "未仕分け", "misc": "その他の曲", "rejected": "提案を却下"}
+#   skip: 管理しない曲（どの再生リストにも入れないと決めた曲を人が入れる。中身は同期のたびに data/skipped.yaml に
+#         記録するので、記録の確認後は空にしてよい。ミックス・提案・未仕分けの対象から外す）
+DEFAULT_NAMES = {"unsorted": "未仕分け", "misc": "その他の曲", "rejected": "提案を却下", "skip": "管理しない曲"}
+# 曲の置き場所として数えない決まった再生リスト（仕分け済み・ミックス・要確認のチャンネルの判断に使わない）
+UNMANAGED_FIXED = ("rejected", "skip")
 
 
 def ids(refs) -> list[str]:
@@ -257,6 +261,12 @@ def fixed_playlists(cfg: Config) -> dict[str, PL]:
     ps = cfg.raw.get("playlists") or {}
     return {k: _pl({"name": DEFAULT_NAMES[k], **(ps.get(k) or {})}, k, True, ("playlists", k),
                    creatable=(k != "rejected" or bool(ps.get(k)))) for k in DEFAULT_NAMES}
+
+
+def unmanaged_fixed_ids(cfg: Config) -> set[str]:
+    """「提案を却下」「管理しない曲」の再生リストID（曲の置き場所としては数えない）。"""
+    fixed = fixed_playlists(cfg)
+    return {fixed[k].id for k in UNMANAGED_FIXED if fixed[k].id}
 
 
 def declared_playlists(cfg: Config) -> list[PL]:
@@ -841,8 +851,7 @@ def unlisted_channels(cfg: Config, ledger_docs: dict) -> dict[str, dict]:
     （毎日の同期は ignore_channels に「# 要確認」付きで追加し、ytpl.check は警告する）。
     """
     known = set(channel_roles(cfg)) | set(chan_ids(cfg, cfg.raw.get("ignore_channels")))
-    rejected = fixed_playlists(cfg)["rejected"].id
-    managed = {p.id for p in declared_playlists(cfg) if p.id} - ignored_playlist_ids(cfg) - {rejected}
+    managed = {p.id for p in declared_playlists(cfg) if p.id} - ignored_playlist_ids(cfg) - unmanaged_fixed_ids(cfg)
     out: dict[str, dict] = {}
     for pid, doc in ledger_docs.items():
         if pid not in managed:

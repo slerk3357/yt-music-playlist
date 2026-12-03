@@ -14,7 +14,10 @@ export type Suggestions = {
   destinations?: { id: string; name: string }[];
   // 整理リスト：元の再生リストから手で消してほしい曲（同期が書き出す）
   cleanup?: { name: string; id: string; items: { id: string; title?: string; channel?: string; reason?: string }[] }[];
+  // 「管理しない曲」の再生リストと、その中身を記録した日時（checked_at。この時点までに入っていた曲は空にしてよい）
+  skip?: SkipInfo | null;
 };
+export type SkipInfo = { id: string | null; name: string; checked_at: string | null; checked_count?: number; recorded?: number };
 export type ReviewItem = { kind: string; id: string; name?: string; note?: string; section?: string; video?: string };
 export type Review = { version: number; generated_at: string | null; items: ReviewItem[]; entries?: { tier: string; name: string }[] };
 export type MixIndex = {
@@ -46,6 +49,43 @@ export function suggestionIndex(sug: Suggestions) {
     if (g.id) m.set(g.id, { group: g, n, items: new Map(g.items.map((it) => [it.id, it])) });
   });
   return m;
+}
+
+/** 手で追加してほしい曲の再生リストID -> {group, items: Map(動画ID -> 曲)} */
+export function handIndex(sug: Suggestions) {
+  const m = new Map<string, { group: HandGroup; items: Map<string, HandGroup['items'][number]> }>();
+  for (const g of sug.hand || []) if (g.id) m.set(g.id, { group: g, items: new Map(g.items.map((it) => [it.id, it])) });
+  return m;
+}
+
+/** 手で追加してほしい曲のうち、「管理しない」にしていないもの。 */
+export function handPending(g: HandGroup, decisions: Decisions | null) {
+  if (!decisions) return g.items;
+  return g.items.filter((it) => {
+    const r = decisions.get(`${g.id}:${it.id}`);
+    return !r || r.action !== "skip";
+  });
+}
+
+/** 日時（ISO 8601）を日本時間の「2026-12-04 04:17」に。 */
+export function jst(iso: string | null | undefined) {
+  if (!iso) return null;
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return String(iso);
+  return new Date(d.getTime() + 9 * 3600e3).toISOString().slice(0, 16).replace("T", " ");
+}
+
+/** 「管理しない曲」の再生リストの状態（いつ中身を記録したか。それまでに入れた曲は空にしてよい） */
+export function skipView(sug: Suggestions) {
+  const s = sug.skip;
+  if (!s) return null;
+  return {
+    name: s.name || "管理しない曲",
+    playlistUrl: s.id ? `https://www.youtube.com/playlist?list=${encodeURIComponent(s.id)}` : null,
+    checkedAt: jst(s.checked_at),
+    checkedCount: Number(s.checked_count || 0),
+    recorded: Number(s.recorded || 0),
+  };
 }
 
 export function decisionMap(records: DecisionRecord[] | null | undefined): Decisions {
@@ -96,6 +136,7 @@ export function menuView({ index, sug, review }: { index: MixIndex; sug: Suggest
     counts: {
       suggestions: count(sug.groups), hand: count(sug.hand), review: (review.items || []).length, cleanup: count(sug.cleanup),
     },
+    skip: skipView(sug),
   };
 }
 
@@ -111,6 +152,7 @@ export function suggestionsView(sug: Suggestions, decisions: Decisions | null) {
     total: count(groups),
     canDecide: !!decisions,
     misc,
+    skip: skipView(sug),
     destinations: (sug.destinations || []).map((d) => ({ id: d.id, name: d.name })),
     groups: groups.map((g, n) => ({
       n,
@@ -118,7 +160,7 @@ export function suggestionsView(sug: Suggestions, decisions: Decisions | null) {
       name: g.name,
       playlistUrl: g.id ? `https://www.youtube.com/playlist?list=${encodeURIComponent(g.id)}` : null,
       opens: chunks(undecided(g, decisions).length).map(({ p, from, to }) => ({
-        from, to, youtube: `/suggestions/${n}?p=${p}`, music: `/suggestions/${n}?p=${p}&to=music`,
+        from, to, music: `/suggestions/${n}?p=${p}`, youtube: `/suggestions/${n}?p=${p}&to=youtube`,
       })),
       items: g.items.map((it) => {
         const rec = decisions && g.id ? decisions.get(`${g.id}:${it.id}`) : null;
@@ -137,26 +179,37 @@ export function suggestionsView(sug: Suggestions, decisions: Decisions | null) {
           canDecide: !!(g.id && decisions),
           // 「その他の曲に追加」：その他の曲の再生リストがあり、提案先がその他の曲ではなく、まだ入っていない曲だけ
           canMisc: !!(misc && g.id !== misc.id && !(it.in || []).includes(misc.name)),
+          // 「管理しない」：どの再生リストにも入っていない曲だけ（入っている曲は「却下」）
+          canSkip: !!(g.id && decisions && !(it.in || []).length),
         };
       }),
     })),
   };
 }
 
-/** 手で追加してほしい曲 */
-export function handView(sug: Suggestions) {
+/** 手で追加してほしい曲。一時リストは既定で YouTube Music で開く（アプリでまとめて保存できるのは YouTube Music だけ） */
+export function handView(sug: Suggestions, decisions: Decisions | null = null) {
   const groups = sug.hand || [];
   return {
     generatedAt: sug.generated_at || null,
     total: count(groups),
+    canDecide: !!decisions,
+    skip: skipView(sug),
     groups: groups.map((g, n) => ({
       n,
+      id: g.id,
       name: g.name,
       playlistUrl: `https://www.youtube.com/playlist?list=${encodeURIComponent(g.id)}`,
-      opens: chunks(g.items.length).map(({ p, from, to }) => ({
-        from, to, youtube: `/hand/${n}?p=${p}`, intent: `/hand/${n}?p=${p}&app=intent`,
+      opens: chunks(handPending(g, decisions).length).map(({ p, from, to }) => ({
+        from, to, music: `/hand/${n}?p=${p}`, youtube: `/hand/${n}?p=${p}&to=youtube`,
       })),
-      items: g.items.map((it) => ({ id: it.id, title: it.title || it.id, channel: it.channel || "" })),
+      items: g.items.map((it) => {
+        const rec = decisions ? decisions.get(`${g.id}:${it.id}`) : null;
+        return {
+          id: it.id, title: it.title || it.id, channel: it.channel || "",
+          action: rec?.action || "", fixed: isFixed(rec), label: stateLabel(rec),
+        };
+      }),
     })),
   };
 }

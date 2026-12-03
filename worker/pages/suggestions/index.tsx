@@ -1,5 +1,5 @@
-// 追加の提案：曲ごとに再生して確かめ、追加・その他の曲に追加・却下を選ぶ（/api/decide に送る）
-import { Check, CornerUpRight, ExternalLink, ListPlus, Undo2, X } from 'lucide-react';
+// 追加の提案：曲ごとに再生して確かめ、追加・その他の曲に追加・別の再生リストへ追加・管理しない・却下を選ぶ（/api/decide に送る）
+import { Ban, Check, CornerUpRight, ExternalLink, ListMusic, ListPlus, MonitorPlay, Undo2, X } from 'lucide-react';
 import { useState } from 'react';
 import { Alert, AlertDescription, AlertTitle } from '../../src/components/ui/alert';
 import { Badge } from '../../src/components/ui/badge';
@@ -10,6 +10,7 @@ import { Switch } from '../../src/components/ui/switch';
 import { PageHeader, asOf } from '../../src/components/page-header';
 import { AppLink } from '../../src/components/app-link';
 import { VideoThumb } from '../../src/components/video-thumb';
+import { SkipNotice } from '../../src/components/skip-notice';
 import type { Props } from './index.server';
 
 type Group = Props['groups'][number];
@@ -76,6 +77,11 @@ function ItemRow({ g, it, misc, dests, state, onChange, hidden }: {
             {it.canMisc && misc && (
               <Button size="sm" variant="secondary" className={WRAP} disabled={off || state.action === 'misc'} onClick={() => decide('misc')}>
                 <ListPlus />「{misc.name}」に追加
+              </Button>
+            )}
+            {it.canSkip && (
+              <Button size="sm" variant="outline" disabled={off || state.action === 'skip'} onClick={() => decide('skip')}>
+                <Ban />管理しない
               </Button>
             )}
             <Button size="sm" variant="outline" disabled={off || state.action === 'reject'} onClick={() => decide('reject')}>
@@ -148,12 +154,12 @@ function GroupCard({ g, misc, dests, hide }: { g: Group; misc: Props['misc']; de
             {g.opens.map((o) => {
               const range = g.opens.length > 1 ? `（${o.from}〜${o.to}曲目）` : '';
               return (
-                <span key={o.youtube} className="flex max-w-full flex-wrap gap-2">
-                  <Button asChild size="sm" variant="outline" className={WRAP}>
-                    <AppLink href={o.youtube}>まとめて YouTube で開く{range}</AppLink>
+                <span key={o.music} className="flex max-w-full flex-wrap gap-2">
+                  <Button asChild size="sm" className={WRAP}>
+                    <AppLink href={o.music}><ListMusic />まとめて YouTube Music で開く{range}</AppLink>
                   </Button>
                   <Button asChild size="sm" variant="outline" className={WRAP}>
-                    <AppLink href={o.music}>YouTube Music で開く{range}</AppLink>
+                    <AppLink href={o.youtube}><MonitorPlay />YouTube で開く{range}</AppLink>
                   </Button>
                 </span>
               );
@@ -181,7 +187,7 @@ function GroupCard({ g, misc, dests, hide }: { g: Group; misc: Props['misc']; de
   );
 }
 
-export default function Suggestions({ generatedAt, total, canDecide, misc, destinations, groups }: Props) {
+export default function Suggestions({ generatedAt, total, canDecide, misc, skip, destinations, groups }: Props) {
   const [hide, setHide] = useState(true);
   return (
     <>
@@ -192,10 +198,14 @@ export default function Suggestions({ generatedAt, total, canDecide, misc, desti
         <Alert className="mb-4">
           <AlertDescription>
             <p>
-              ▶ で再生して確かめ、<b>追加</b>・<b>その他の曲に追加</b>・<b>別の再生リストへ追加</b>・<b>却下</b>のどれかを選びます。追加にした曲は<b>次回の同期</b>（毎朝）で再生リストに入ります。
+              ▶ で再生して確かめ、<b>追加</b>・<b>その他の曲に追加</b>・<b>別の再生リストへ追加</b>・<b>管理しない</b>・<b>却下</b>のどれかを選びます。追加にした曲は<b>次回の同期</b>（毎朝）で再生リストに入ります。
               「その他の曲に追加」「別の再生リストへ追加」にした曲はその再生リストに入り、もとの提案先にはもう提案しません。却下した曲も、その提案先にはもう提案しません（ほかの提案先への提案はそのまま残ります）。
+              「管理しない」にした曲（どの再生リストにも入っていない曲だけ）は、どの提案先にも、未仕分けにも、もう入れません。
             </p>
-            <p>反映前の追加と却下は「取り消し」で戻せます（反映済みの追加は、このシステムでは消せません）。</p>
+            <p>
+              まとめて確かめるときは <b>YouTube Music</b> で開きます（一時リストを再生リストにまとめて保存できるのは YouTube Music アプリだけです）。
+              反映前の追加・管理しない・却下は「取り消し」で戻せます（反映済みの追加と、記録済みの管理しないは戻せません）。
+            </p>
           </AlertDescription>
         </Alert>
       ) : (
@@ -204,6 +214,7 @@ export default function Suggestions({ generatedAt, total, canDecide, misc, desti
           <AlertDescription>Worker のデプロイ（void deploy）でデータベースが作られているかを確認してください。</AlertDescription>
         </Alert>
       )}
+      <SkipNotice skip={skip} className="mb-4" />
       <div className="mb-4 flex flex-wrap items-center gap-2">
         <label className="flex items-center gap-2 text-sm">
           <Switch checked={hide} onCheckedChange={setHide} /> 決めた曲を隠す

@@ -357,7 +357,7 @@ def test_no_delete_api():
 def test_playlists_created_first_even_without_quota_for_reads(tmp_path):
     """読み取りでクォータが尽きても、再生リストの作成は先に終わっている。"""
     yt = setup(tmp_path)
-    yt.budget = 1 + 50 * 2                  # 一覧の取得と、再生リスト2つ（星の歌・キャロルとデイブ）の作成だけ
+    yt.budget = 1 + 50 * 3                  # 一覧の取得と、再生リスト3つ（星の歌・キャロルとデイブ・管理しない曲）の作成だけ
     run(yt=yt, now=day(1, 10), **kw(tmp_path))
     t = titles(yt)
     assert t["星の歌"] == [] and t["キャロルとデイブ"] == []
@@ -370,7 +370,7 @@ def test_create_only_and_no_duplicate(tmp_path):
     run(yt=yt, now=day(1, 10), create_only=True, **kw(tmp_path))
     t = titles(yt)
     assert t["星の歌"] == [] and t["キャロルとデイブ"] == []      # 作成だけ。中身は追加しない
-    assert yt.used == 1 + 50 * 2            # 星の歌・キャロルとデイブ（「提案を却下」は今は作らない）
+    assert yt.used == 1 + 50 * 3            # 星の歌・キャロルとデイブ・管理しない曲（「提案を却下」は今は作らない）
     # config.yaml への書き戻しが失われた（push失敗など）場合でも、二重に作らない
     (tmp_path / "config.yaml").write_text(CONFIG, encoding="utf-8")
     run(yt=yt, now=day(1, 10), create_only=True, **kw(tmp_path))
@@ -1148,3 +1148,73 @@ def test_review_channel_instructions_from_worker(tmp_path):
     review = json.loads((tmp_path / "data/mix/review.json").read_text(encoding="utf-8"))
     assert review["items"] == []
     assert {"tier": "occasional", "name": "新人X"} in review["entries"]
+
+
+def _skip_pid(tmp_path):
+    return Config(tmp_path / "config.yaml").raw["playlists"]["skip"]["id"]
+
+
+def test_skip_playlist_is_recorded_and_can_be_emptied(tmp_path):
+    """「管理しない曲」：自動で作り、中身を毎回記録する。記録した曲は提案しない。記録後は空にしてよい。"""
+    import json
+    yt = setup(tmp_path)
+    run(yt=yt, now=day(1, 10), remote=None, **kw(tmp_path))
+    skip = _skip_pid(tmp_path)
+    assert yt.pl[skip]["title"] == "管理しない曲"
+    yt.pl["PLmisc"]["items"].append("c3")
+    run(yt=yt, now=day(1, 11), remote=None, **kw(tmp_path))
+    assert "朝の曲 / キャロル" in (tmp_path / "reports/suggestions.md").read_text(encoding="utf-8")
+    # 管理しない曲に入れる（その他の曲には前から入っている → 記録は外れない）
+    yt.pl[skip]["items"].append("c3")
+    text = run(yt=yt, now=day(1, 12), remote=None, **kw(tmp_path))
+    assert "管理しない曲として記録（再生リストから）" in text
+    data = json.loads((tmp_path / "data/mix/suggestions.json").read_text(encoding="utf-8"))
+    assert data["skip"]["id"] == skip and data["skip"]["checked_at"].startswith("2026-01-12")
+    assert data["skip"]["checked_count"] == 1 and data["skip"]["recorded"] == 1
+    assert not any(it["id"] == "c3" for g in data["groups"] for it in g["items"])
+    saved = load_yaml(tmp_path / "data/skipped.yaml")
+    assert saved["videos"]["c3"]["since"] == "2026-01-12" and saved["videos"]["c3"]["by"] == "playlist"
+    # 記録したので空にしてよい。空にしても記録は残り、「消えた曲」としては知らせない
+    yt.pl[skip]["items"].clear()
+    text = run(yt=yt, now=day(1, 13), remote=None, **kw(tmp_path))
+    assert "朝の曲" not in text.split("再生リストから消えた曲")[-1] if "再生リストから消えた曲" in text else True
+    data = json.loads((tmp_path / "data/mix/suggestions.json").read_text(encoding="utf-8"))
+    assert data["skip"]["checked_count"] == 0 and data["skip"]["recorded"] == 1
+    assert not any(it["id"] == "c3" for g in data["groups"] for it in g["items"])
+    # ミックスには使わない
+    index = json.loads((tmp_path / "data/mix/index.json").read_text(encoding="utf-8"))
+    assert skip not in {p["id"] for p in index["playlists"]}
+    # 記録のあとで管理している再生リストに入れたら、気が変わったものとして記録から外す
+    yt.pl["PLaliceOther"]["items"].append("c3")
+    text = run(yt=yt, now=day(1, 14), remote=None, **kw(tmp_path))
+    assert "管理しない曲の記録から外した" in text
+    assert "c3" not in (load_yaml(tmp_path / "data/skipped.yaml")["videos"] or {})
+
+
+def test_skip_decision_from_worker(tmp_path):
+    """画面で「管理しない」にした曲は記録し、どの提案先にも出さない。"""
+    import json
+    yt = setup(tmp_path)
+    run(yt=yt, now=day(1, 10), remote=None, **kw(tmp_path))
+    yt.pl["PLmisc"]["items"].append("c3")
+    run(yt=yt, now=day(1, 11), remote=None, **kw(tmp_path))
+    remote = FakeRemote([D_("PLaliceOther", "c3", "skip", title="朝の曲 / キャロル", channel="キャロル")])
+    text = run(yt=yt, now=day(1, 12), remote=remote, **kw(tmp_path))
+    assert "管理しない曲として記録（画面で選んだもの）" in text
+    assert {r["video"]: r["result"] for r in remote.acks[-1]} == {"c3": "recorded"}
+    assert load_yaml(tmp_path / "data/skipped.yaml")["videos"]["c3"]["by"] == "worker"
+    groups = json.loads((tmp_path / "data/mix/suggestions.json").read_text(encoding="utf-8"))["groups"]
+    assert not any(it["id"] == "c3" for g in groups for it in g["items"])
+    assert "c3" not in titles(yt)["その他アリス"]
+
+
+def test_skipped_song_left_in_unsorted_is_in_cleanup(tmp_path):
+    import json
+    yt = setup(tmp_path)
+    run(yt=yt, now=day(1, 10), remote=None, **kw(tmp_path))
+    yt.pl["PLunsorted"]["items"].append("c3")
+    yt.pl[_skip_pid(tmp_path)]["items"].append("c3")
+    run(yt=yt, now=day(1, 11), remote=None, **kw(tmp_path))
+    cl = json.loads((tmp_path / "data/mix/suggestions.json").read_text(encoding="utf-8"))["cleanup"]
+    by = {g["name"]: {it["id"]: it for it in g["items"]} for g in cl}
+    assert "管理しない曲" in by["未仕分け"]["c3"]["reason"]

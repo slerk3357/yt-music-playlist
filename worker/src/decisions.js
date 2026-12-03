@@ -6,7 +6,8 @@
 // 1件の記録（キーは 提案先の再生リストID と 動画ID の組）
 //   target, target_name, video, title, channel
 //   action      : "add"（提案先に追加する）/ "misc"（提案先ではなく「その他の曲」に追加する）/
-//                 "other"（提案先ではなく、選んだ別の再生リスト dest に追加する）/ "reject"（却下）/ "none"（取り消した）
+//                 "other"（提案先ではなく、選んだ別の再生リスト dest に追加する）/
+//                 "skip"（管理しない。どの再生リストにも入れず、同期が data/skipped.yaml に記録する）/ "reject"（却下）/ "none"（取り消した）
 //   dest, dest_name : action が other のときの追加先（再生リストIDと名前）
 //   decided_at  : 決めた日時（ISO 8601）。決め直すたびに更新する
 //   by          : 決めた人のメールアドレス（分かる場合）
@@ -17,12 +18,14 @@
 // 「追加」は毎日の同期が次の実行で再生リストに入れ、結果を ack で返す。反映済みの「追加」は取り消せない
 // （このシステムは再生リストから曲を消さないため）。「却下」はいつでも取り消せる。
 
-export const ACTIONS = ["add", "misc", "other", "reject", "none"];
+export const ACTIONS = ["add", "misc", "other", "skip", "reject", "none"];
 /** 再生リストに入れる決定（反映済みなら取り消せない）。 */
 export const ADD_ACTIONS = ["add", "misc", "other"];
 
 export function isFixed(rec) {
-  return !!(rec && ADD_ACTIONS.includes(rec.action) && rec.applied_at && ["added", "already"].includes(rec.result));
+  if (!rec || !rec.applied_at) return false;
+  if (rec.action === "skip") return rec.result === "recorded";   // 記録した「管理しない」は、画面からは戻せない
+  return ADD_ACTIONS.includes(rec.action) && ["added", "already"].includes(rec.result);
 }
 /** テスト用：メモリに保存する repo。 */
 export function memoryRepo() {
@@ -69,13 +72,16 @@ export class DecisionLog {
    */
   async decide(target, video, action, info = {}) {
     if (!validIds(target, video)) return { ok: false, status: 400, error: "再生リストIDまたは動画IDが正しくありません" };
-    if (!ACTIONS.includes(action)) return { ok: false, status: 400, error: "action は add / misc / other / reject / none のどれかです" };
+    if (!ACTIONS.includes(action)) return { ok: false, status: 400, error: "action は add / misc / other / skip / reject / none のどれかです" };
     if (action === "other" && !(ID_RE.test(String(info.dest || "")) && info.dest !== target)) {
       return { ok: false, status: 400, error: "追加先の再生リストが正しくありません" };
     }
     const prev = await this.get(target, video);
     if (isFixed(prev)) {
-      return { ok: false, status: 409, error: "すでに再生リストに追加済みです（このシステムは曲を消せません）", record: prev };
+      const error = prev.action === "skip"
+        ? "すでに管理しない曲として記録済みです"
+        : "すでに再生リストに追加済みです（このシステムは曲を消せません）";
+      return { ok: false, status: 409, error, record: prev };
     }
     if (!prev && action === "none") return { ok: true, record: null };
     const rec = {
@@ -158,6 +164,10 @@ export function stateLabel(rec) {
     if (rec.result === "added") return `${where}追加済み`;
     if (rec.result === "already") return `${where}追加済み（すでに入っていました）`;
     return `${where}追加できませんでした（${rec.error || rec.result}）`;
+  }
+  if (rec.action === "skip") {
+    if (!rec.applied_at) return "管理しない予定（次回の同期で記録）";
+    return rec.result === "recorded" ? "管理しない曲として記録済み" : `管理しない曲として記録できませんでした（${rec.error || rec.result}）`;
   }
   return "却下";
 }

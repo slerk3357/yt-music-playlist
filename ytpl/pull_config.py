@@ -116,8 +116,8 @@ def add_review_links(cfg: Config, docs: dict) -> list[dict]:
     seq = cfg.doc.get("ignore_channels")
     if not isinstance(seq, CommentedSeq):
         return []
-    rejected = rules.fixed_playlists(cfg)["rejected"].id
-    managed = {p.id for p in rules.declared_playlists(cfg) if p.id} - rules.ignored_playlist_ids(cfg) - {rejected}
+    managed = ({p.id for p in rules.declared_playlists(cfg) if p.id} - rules.ignored_playlist_ids(cfg)
+               - rules.unmanaged_fixed_ids(cfg))
     first_video: dict[str, tuple[str, str]] = {}
     for pid, doc in docs.items():
         if pid not in managed or doc.get("deleted_since"):

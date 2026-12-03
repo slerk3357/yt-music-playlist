@@ -16,6 +16,7 @@ from pathlib import Path
 
 from . import rules
 from .api import COST, ApiError, QuotaExceeded, YouTube, uploads_playlist_id
+from .skipped import Skipped
 from .decisions import Decisions, Remote, RemoteError
 from .store import EXTERNAL, Catalog, Config, Ledger, _plain, dump_yaml, load_yaml
 
@@ -48,7 +49,7 @@ def _label(v: dict | None, vid: str) -> str:
 
 def write_suggestions(md_path: Path, json_path: Path, suggestions: dict, now: datetime, misc: dict | None = None,
                       hand: list | None = None, destinations: list | None = None,
-                      cleanup: list | None = None) -> None:
+                      cleanup: list | None = None, skip: dict | None = None) -> None:
     """追加の提案を、読む用（Markdown）と Worker 用（JSON）に書き出す。"""
     import json
 
@@ -56,7 +57,7 @@ def write_suggestions(md_path: Path, json_path: Path, suggestions: dict, now: da
     body = [f"# 追加の提案 {now:%Y-%m-%d %H:%M} JST", "",
             "すでに別の再生リストに入っている曲や、お気に入りの曲の確認候補のうち、"
             "まだ入れていない（消してもいない）ものです。自動では追加しません。",
-            "ミックスAPI（Worker）の「追加の提案」の画面で、曲ごとに「追加」「その他の曲に追加」「別の再生リストへ追加」「却下」を選んでください。"
+            "ミックスAPI（Worker）の「追加の提案」の画面で、曲ごとに「追加」「その他の曲に追加」「別の再生リストへ追加」「管理しない」「却下」を選んでください。"
             "追加にした曲は次回の同期で再生リストに入り、却下にした曲はその提案先にはもう提案しません"
             "（どちらも選ばなかった曲は、次回も提案されます）。", ""]
     for g in groups:
@@ -72,6 +73,7 @@ def write_suggestions(md_path: Path, json_path: Path, suggestions: dict, now: da
     out = {"version": 1, "generated_at": now.isoformat(timespec="seconds"), "groups": groups}
     lines = ["{", f'  "version": 1,', f'  "generated_at": {json.dumps(out["generated_at"])},',
              f'  "misc": {json.dumps(misc, ensure_ascii=False)},',
+             f'  "skip": {json.dumps(skip, ensure_ascii=False)},',
              f'  "destinations": {json.dumps(destinations or [], ensure_ascii=False, separators=(",", ":"))},',
              f'  "hand": {json.dumps(hand or [], ensure_ascii=False, separators=(",", ":"))},',
              f'  "cleanup": {json.dumps(cleanup or [], ensure_ascii=False, separators=(",", ":"))},', '  "groups": [']
@@ -166,7 +168,8 @@ def apply_channel_instructions(cfg: Config, decisions: Decisions, rep: Report, n
             rep.add("要確認のチャンネルへの指示を反映できなかった", f"{name}（{ch}）: {e}")
 
 
-def cleanup_list(targets, pids: dict, fixed: dict, ledger: Ledger, catalog: Catalog, ignored: set) -> list[dict]:
+def cleanup_list(targets, pids: dict, fixed: dict, ledger: Ledger, catalog: Catalog, ignored: set,
+                 skipped: set | None = None) -> list[dict]:
     """整理リスト（手で消してほしい曲）。[{name, id, items: [{id, title, channel, reason}]}]。
     このシステムは動画を消さないので、ここに挙げた曲は、利用者が YouTube で元の再生リストから消す。
     消されたかは次のバックアップで分かり、消えていればこの一覧からも消える。"""
@@ -203,6 +206,8 @@ def cleanup_list(targets, pids: dict, fixed: dict, ledger: Ledger, catalog: Cata
             where = [n for p, n in names.items() if p != unsorted_pid and e["video_id"] in present[p]]
             if where:
                 items.append(item(e, f"「{'」「'.join(where)}」に仕分け済みです"))
+            elif skipped and e["video_id"] in skipped:
+                items.append(item(e, f"「{fixed['skip'].name}」（管理しない曲）として記録済みです"))
         if items:
             out.append({"name": fixed["unsorted"].name, "id": unsorted_pid, "items": items})
     return out
@@ -474,6 +479,10 @@ def run(config_path="config.yaml", data_dir="data", report_dir="reports",
     suggestions: dict[str, dict] = {}   # 提案先の key -> {"name", "id", "items": [...]}
     destinations: list[dict] = []       # 「別の再生リストに追加」で選べる追加先 [{"id", "name"}]
     cleanup_groups: list[dict] = []     # 整理リスト：手で消してほしい曲 [{"name", "id", "items": [...]}]
+    skipped = Skipped(data / "skipped.yaml")   # 管理しない曲の記録
+    pids: dict[str, str | None] = {}       # 再生リストの key -> ID（途中で終わった場合も finish で使う）
+    hand_groups: dict[str, dict] = {}
+    fixed = rules.fixed_playlists(cfg)
 
     def resolve(pl: rules.PL) -> str | None:
         """再生リストIDを決める（名前では探さない）。"""
@@ -494,6 +503,7 @@ def run(config_path="config.yaml", data_dir="data", report_dir="reports",
                 from . import mix_index
                 mix_index.write(data / "mix" / "index.json", mix_index.build(cfg, ledger, now.isoformat(timespec="seconds")))
             dump_yaml(state_path, state)
+            skipped.save()
             # レポートは実行ごとに日時の名前で残す（reports/2026/12/2026-12-04T0417-sync.md）
             rdir = Path(report_dir)
             archive_old_reports(rdir)
@@ -508,7 +518,8 @@ def run(config_path="config.yaml", data_dir="data", report_dir="reports",
                 misc = {"id": pids["misc"], "name": fixed["misc"].name} if pids.get("misc") else None
                 write_suggestions(rdir / "suggestions.md", data / "mix" / "suggestions.json",
                                   suggestions, now, misc=misc, hand=list(hand_groups.values()),
-                                  destinations=destinations, cleanup=cleanup_groups)
+                                  destinations=destinations, cleanup=cleanup_groups,
+                                  skip=skipped.info(pids.get("skip"), fixed["skip"].name))
         if os.environ.get("GITHUB_STEP_SUMMARY"):
             with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as f:
                 f.write(text + "\n")
@@ -545,6 +556,13 @@ def run(config_path="config.yaml", data_dir="data", report_dir="reports",
     apply_channel_instructions(cfg, decisions, rep, now, dry_run)
     roles = rules.channel_roles(cfg)
 
+    # 1e. 「管理しない」にした曲（Worker の「追加の提案」「手で追加」の画面で選んだもの）を記録する
+    for rec in decisions.pending_skips():
+        if skipped.add(rec["video"], today, title=rec.get("title"), channel=rec.get("channel"), by="worker"):
+            rep.add("管理しない曲として記録（画面で選んだもの）", f"{rec.get('title') or rec['video']} / {rec.get('channel') or ''}")
+        if not dry_run:
+            decisions.mark(rec, "recorded", now.isoformat(timespec="seconds"))
+
     fixed = rules.fixed_playlists(cfg)
     ignored = rules.ignored_playlist_ids(cfg)
     managed_ids = {p.id for p in rules.declared_playlists(cfg) if p.id}
@@ -555,9 +573,14 @@ def run(config_path="config.yaml", data_dir="data", report_dir="reports",
 
     try:
         # 1. 管理対象の再生リストの中身をスナップショット（＝バックアップ）。管理外（ignore_playlists）はしない
+        skip_pid = resolve(fixed["skip"])
         for p in playlists:
             if p["id"] in managed_ids and p["id"] not in ignored:
                 ledger.apply_snapshot(p["id"], p["title"], yt.playlist_items(p["id"]), today)
+                if p["id"] == skip_pid:
+                    # 1a. 「管理しない曲」の中身をすべて記録する（この時点までに入っていた曲は、再生リストを空にしてよい）
+                    for vid in skipped.record_playlist(ledger.present(skip_pid), now.isoformat(timespec="seconds"), today):
+                        rep.add("管理しない曲として記録（再生リストから）", _label(ledger.entry(skip_pid, vid), vid))
         # 1c. 管理対象の再生リストの動画の投稿チャンネルは、すべて config.yaml で監視対象か ignore_channels の
         #     どちらかに書かれている状態にする。どちらにもないチャンネルは ignore_channels に「# 要確認」付きで追加する
         #     （監視したいチャンネルは、利用者が3分類に移す）
@@ -573,7 +596,9 @@ def run(config_path="config.yaml", data_dir="data", report_dir="reports",
                         + (f" https://youtu.be/{a['video']}" if a.get("video") else ""))
         for t in ledger.mark_deleted_playlists(set(alive), today):
             rep.add("警告", f"再生リスト「{t}」がYouTube上から消えています（台帳は保持）")
-        for doc in ledger.docs.values():
+        for pid_, doc in ledger.docs.items():
+            if pid_ == skip_pid:
+                continue   # 「管理しない曲」は記録したあとに空にしてよい（消えても知らせない）
             for e in doc["items"].values():
                 if e.get("missing_since") == today:
                     rep.add("再生リストから消えた曲", f"{doc['title']}: {e.get('title')} ({e['video_id']})")
@@ -636,7 +661,7 @@ def run(config_path="config.yaml", data_dir="data", report_dir="reports",
         # 4. 「未仕分け」「その他の曲」にある監視外チャンネルの動画も情報を取得
         extra = []
         for k, pl in fixed.items():
-            if k == "rejected":
+            if k in rules.UNMANAGED_FIXED:
                 continue
             if (pid := resolve(pl)):
                 extra += [e["video_id"] for e in ledger.present(pid) if e["video_id"] not in catalog]
@@ -678,7 +703,6 @@ def run(config_path="config.yaml", data_dir="data", report_dir="reports",
 
     # 6. 振り分け先を計算
     targets = rules.build_targets(cfg, idx, roles, handles_of(state))
-    pids = {}
     for tg in targets:
         pid = resolve(tg.pl)
         if tg.pl.id and not pid:
@@ -691,7 +715,22 @@ def run(config_path="config.yaml", data_dir="data", report_dir="reports",
         if pl.id and not pids[k]:
             rep.add("警告", f"「{pl.name}」の再生リストID {pl.id} が見つかりません")
 
-    managed = [p for k, p in pids.items() if p and k not in ("unsorted", "rejected")]
+    # 管理しない曲：記録したあとで、管理している再生リスト（「未仕分け」以外）に新しく入れた曲は、気が変わったとして記録から外す
+    managed = [p for k, p in pids.items() if p and k not in ("unsorted", *rules.UNMANAGED_FIXED)]
+    for vid in sorted(skipped.ids()):
+        since = skipped.videos[vid].get("since") or ""
+        back = [alive.get(p) or p for p in managed if ledger.status(p, vid) == "present"
+                and ((ledger.entry(p, vid).get("first_seen") or "") > since)]
+        if back and not (pids.get("skip") and ledger.status(pids["skip"], vid) == "present"):
+            skipped_rec = skipped.remove(vid) or {}
+            skipped_rec = {"title": skipped_rec.get("title"), "channel_title": skipped_rec.get("channel")}
+            rep.add("管理しない曲の記録から外した（管理している再生リストに入れたため）",
+                    f"{_label(catalog.get(vid) or skipped_rec, vid)}: {'、'.join(back)}")
+    # 記録した曲は、自動の追加・確認候補（提案・手で追加）から外す。config.yaml の include_video_ids で指定した曲は除く
+    skip_ids = skipped.ids()
+    for tg in targets:
+        tg.auto -= skip_ids - tg.inc
+        tg.cand -= skip_ids - tg.inc
     auto_n, cand_n = {}, {}
     for tg in targets:
         for v in tg.auto:
@@ -699,8 +738,8 @@ def run(config_path="config.yaml", data_dir="data", report_dir="reports",
         for v in tg.cand:
             cand_n[v] = cand_n.get(v, 0) + 1
     for vid in dict.fromkeys(new_ids):
-        if any(ledger.status(p, vid) == "present" for p in managed):
-            continue  # すでに仕分け済み
+        if any(ledger.status(p, vid) == "present" for p in managed) or vid in skipped:
+            continue  # すでに仕分け済み・管理しない曲
         if rules.needs_unsorted(vid, roles, idx, auto_n.get(vid, 0), cand_n.get(vid, 0)):
             unsorted_add.add(vid)
 
@@ -809,7 +848,7 @@ def run(config_path="config.yaml", data_dir="data", report_dir="reports",
         if mode == "always" or len(plan) > affordable:
             hand = [(pl, vid) for pl, vid, _ in plan if is_hand(pl) and pids.get(pl.key)]
             plan = [x for x in plan if not (is_hand(x[0]) and pids.get(x[0].key))]
-    hand_groups: dict[str, dict] = {}
+    hand_groups.clear()
     for pl, vid in hand:
         pid = pids[pl.key]
         v = catalog.get(vid) or {}
@@ -825,8 +864,9 @@ def run(config_path="config.yaml", data_dir="data", report_dir="reports",
             e["status"] = "pending"
     for g in hand_groups.values():
         ids_ = [it["id"] for it in g["items"]]
-        sec = (f"手で追加してほしい曲（クォータの節約。ミックスAPIの「手で追加してほしい曲」か、"
-               f"下のリンクの一時リストを再生リストに保存してください。次の同期で確認します）")
+        sec = (f"手で追加してほしい曲（クォータの節約。ミックスAPIの「手で追加してほしい曲」から YouTube Music アプリで開き、"
+               f"一時リストを再生リストに保存してください。YouTube アプリではまとめて保存できません。"
+               f"下のリンクは曲の確認用（YouTube）。入れない曲は「管理しない曲」へ。次の同期で確認します）")
         for i in range(0, len(ids_), 50):
             chunk = ids_[i:i + 50]
             rep.add(sec, f"{g['name']}: {i + 1}〜{i + len(chunk)}曲目（全 {len(ids_)} 曲） "
@@ -903,7 +943,7 @@ def run(config_path="config.yaml", data_dir="data", report_dir="reports",
     rejected = {e["video_id"] for e in ledger.present(pids["rejected"])} if pids.get("rejected") else set()
     present_in: dict[str, list[str]] = {}
     for k, pid in pids.items():
-        if pid and k not in ("unsorted", "rejected"):
+        if pid and k not in ("unsorted", *rules.UNMANAGED_FIXED):
             for e in ledger.present(pid):
                 present_in.setdefault(e["video_id"], []).append(alive.get(pid) or pid)
     #   お気に入り（favorites）の○○チャンネルは、取り込んだときにあった過去の曲も、どこにも入っていなくても出す
@@ -992,7 +1032,7 @@ def run(config_path="config.yaml", data_dir="data", report_dir="reports",
     # 8d. 整理リスト：元の再生リストから手で消してほしい曲（システムは消さない）
     #   - 「その他の曲」にあるが、お気に入りの曲（songs。昇格した曲を含む）の再生リストにも入った曲
     #   - 「未仕分け」にあるが、ほかの管理している再生リストに仕分け済みの曲
-    cleanup_groups[:] = cleanup_list(targets, pids, fixed, ledger, catalog, ignored)
+    cleanup_groups[:] = cleanup_list(targets, pids, fixed, ledger, catalog, ignored, skipped.ids())
     for g in cleanup_groups:
         rep.add("整理してほしい曲（元の再生リストから手で消してください。ミックスAPIの「整理リスト」）",
                 f"{g['name']}: {len(g['items'])} 曲")

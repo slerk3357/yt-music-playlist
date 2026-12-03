@@ -197,26 +197,28 @@ test("提案ページに提案先ごとの一覧と開くボタンがある", as
   assert.deepEqual(v.groups.map((g) => [g.name, g.items.length]), [["その他A", 60], ["曲X", 1]]);
   assert.equal(v.canDecide, false);                                  // 保存先がなければボタンは出さない
   assert.ok(v.groups[0].items.every((it) => !it.canDecide));
-  assert.deepEqual(v.groups[0].opens.map((o) => [o.from, o.to, o.youtube, o.music]), [
-    [1, 50, "/suggestions/0?p=0", "/suggestions/0?p=0&to=music"],
-    [51, 60, "/suggestions/0?p=1", "/suggestions/0?p=1&to=music"]]);   // 60曲 → 50曲ずつ2つ
+  assert.deepEqual(v.groups[0].opens.map((o) => [o.from, o.to, o.music, o.youtube]), [
+    [1, 50, "/suggestions/0?p=0", "/suggestions/0?p=0&to=youtube"],
+    [51, 60, "/suggestions/0?p=1", "/suggestions/0?p=1&to=youtube"]]);   // 60曲 → 50曲ずつ2つ。既定は YouTube Music
   assert.match(v.groups[0].playlistUrl, /list=PLother/);
   assert.equal(v.groups[1].playlistUrl, null);
   assert.deepEqual(v.groups[0].items[0].in, ["その他の曲"]);
   assert.equal((await props(w, "/")).counts.suggestions, 61);
 });
 
-test("提案を YouTube の一時リストで開く（50曲ずつ）", async () => {
+test("提案を一時リストで開く（50曲ずつ。既定は YouTube Music）", async () => {
   const calls = setupWorld({ location: "https://www.youtube.com/watch?v=s50&list=TLGGsug" });
   const w = createHandler(INDEX_DATA, SUG);
   const res = await w.fetch(new Request("https://mix.example/suggestions/0?p=1"), ENV, CTX);
   assert.equal(res.status, 302);
-  assert.equal(res.headers.get("location"), "https://www.youtube.com/watch?v=s50&list=TLGGsug");
+  assert.equal(res.headers.get("location"), "https://music.youtube.com/watch?v=s50&list=TLGGsug");
   const wv = calls.find((c) => c.url.includes("watch_videos"));
   assert.equal(new URL(wv.url).searchParams.get("video_ids").split(",").length, 10);   // 51〜60曲目
-  const music = await w.fetch(new Request("https://mix.example/suggestions/1?to=music"), ENV, CTX);
-  assert.match(music.headers.get("location"), /^https:\/\/music\.youtube\.com\/watch/);
-  const intent = await w.fetch(new Request("https://mix.example/suggestions/1?app=intent"), ENV, CTX);
+  const yt = await w.fetch(new Request("https://mix.example/suggestions/1?to=youtube"), ENV, CTX);
+  assert.match(yt.headers.get("location"), /^https:\/\/www\.youtube\.com\/watch/);
+  const music = await w.fetch(new Request("https://mix.example/suggestions/1?app=intent"), ENV, CTX);
+  assert.match(music.headers.get("location"), /package=com\.google\.android\.apps\.youtube\.music;/);
+  const intent = await w.fetch(new Request("https://mix.example/suggestions/1?to=youtube&app=intent"), ENV, CTX);
   assert.match(intent.headers.get("location"), /package=com\.google\.android\.youtube;S\.browser_fallback_url=https%3A%2F%2Fwww\.youtube\.com%2F[^;]+;end$/);
   assert.equal((await w.fetch(new Request("https://mix.example/suggestions/9"), ENV, CTX)).status, 404);
 });
@@ -409,7 +411,7 @@ test("stateLabel：その他の曲に追加", () => {
   assert.equal(stateLabel({ action: "misc", applied_at: "x", result: "added" }), "「その他の曲」に追加済み");
 });
 
-test("手で追加してほしい曲：メニューのお知らせ・手順・YouTube アプリで開く", async () => {
+test("手で追加してほしい曲：メニューのお知らせ・手順・YouTube Music で開く", async () => {
   setupWorld();
   const ids = Array.from({ length: 51 }, (_, i) => VID(100 + i));
   const sug = { ...SUG2, hand: [{ name: "未仕分け", id: "PLunsortedX", items: ids.map((id) => ({ id, title: `曲${id}`, channel: "B" })) }] };
@@ -417,14 +419,16 @@ test("手で追加してほしい曲：メニューのお知らせ・手順・Yo
   assert.equal((await props(w, "/")).counts.hand, 51);
   const h = await props(w, "/hand");
   assert.equal(h.total, 51);
-  assert.deepEqual(h.groups[0].opens.map((o) => [o.from, o.to, o.youtube, o.intent]), [
-    [1, 50, "/hand/0?p=0", "/hand/0?p=0&app=intent"], [51, 51, "/hand/0?p=1", "/hand/0?p=1&app=intent"]]);
+  assert.deepEqual(h.groups[0].opens.map((o) => [o.from, o.to, o.music, o.youtube]), [
+    [1, 50, "/hand/0?p=0", "/hand/0?p=0&to=youtube"], [51, 51, "/hand/0?p=1", "/hand/0?p=1&to=youtube"]]);
   assert.match(h.groups[0].playlistUrl, /list=PLunsortedX/);
   const j = await (await w.fetch(new Request("https://mix.example/hand/0?p=1&format=json"), ENV, CTX)).json();
   assert.deepEqual(j.videos, [VID(150)]);
-  assert.match(j.open_url, /^https:\/\/www\.youtube\.com\//);
+  assert.match(j.open_url, /^https:\/\/music\.youtube\.com\//);
   const a = await (await w.fetch(new Request("https://mix.example/hand/0?app=intent&format=json"), ENV, CTX)).json();
-  assert.match(a.open_url, /^intent:\/\/.*package=com\.google\.android\.youtube/);
+  assert.match(a.open_url, /^intent:\/\/.*package=com\.google\.android\.apps\.youtube\.music;/);
+  const y = await (await w.fetch(new Request("https://mix.example/hand/0?to=youtube&format=json"), ENV, CTX)).json();
+  assert.match(y.open_url, /^https:\/\/www\.youtube\.com\//);
   assert.equal((await w.fetch(new Request("https://mix.example/hand/5"), ENV, CTX)).status, 404);
   // ないときはお知らせを出さない
   assert.equal((await props(createHandler(INDEX_DATA, SUG2), "/")).counts.hand, 0);
@@ -683,4 +687,58 @@ test("要確認のチャンネル：監視対象にする・確認済みにす�
   const after = await props(w, "/review", env);
   assert.match(after.sections[0].items[0].label, /反映済み/);
   assert.equal((await send({ channel: X, action: "keep" })).status, 409);                   // 反映済みは変えられない
+});
+
+
+// ---- 管理しない曲 ----
+const SKIP = { id: "PLskipX", name: "管理しない曲", checked_at: "2026-12-03T19:17:00+00:00", checked_count: 2, recorded: 5 };
+
+test("管理しない曲：最終確認の日時をメニュー・提案・手で追加に出す", async () => {
+  setupWorld();
+  const hand = [{ name: "未仕分け", id: "PLunsortedX", items: [{ id: VID(7), title: "曲7" }] }];
+  const w = createHandler(INDEX_DATA, { ...SUG2, hand, skip: SKIP });
+  for (const path of ["/", "/suggestions", "/hand"]) {
+    const s = (await props(w, path)).skip;
+    assert.deepEqual(s, { name: "管理しない曲", playlistUrl: "https://www.youtube.com/playlist?list=PLskipX",
+      checkedAt: "2026-12-04 04:17", checkedCount: 2, recorded: 5 }, path);
+  }
+  assert.equal((await props(createHandler(INDEX_DATA, SUG2), "/")).skip, null);   // 前の版のデータ
+});
+
+test("管理しない：どこにも入っていない提案の曲と、手で追加の曲だけ。一時リストから外れる", async () => {
+  setupWorld();
+  const env = { ...ENV, DECISIONS: fakeNamespace() };
+  const sug = { ...SUG2,
+    groups: [{ ...SUG2.groups[0], items: [{ ...SUG2.groups[0].items[0], in: [] }, SUG2.groups[0].items[1]] }],
+    hand: [{ name: "未仕分け", id: "PLunsortedX", items: [VID(7), VID(8)].map((id) => ({ id, title: id })) }] };
+  const w = createHandler(INDEX_DATA, sug);
+  const v = await props(w, "/suggestions", env);
+  assert.deepEqual(v.groups[0].items.map((x) => x.canSkip), [true, false]);
+  let res = await w.fetch(post("/api/decide", { target: "PLother", video: VID(1), action: "skip" }), env, CTX);
+  assert.equal(res.status, 200);
+  assert.equal((await res.json()).label, "管理しない予定（次回の同期で記録）");
+  // 今どこかに入っている曲は「却下」を使う
+  res = await w.fetch(post("/api/decide", { target: "PLother", video: VID(2), action: "skip" }), env, CTX);
+  assert.equal(res.status, 400);
+  // 手で追加の曲
+  res = await w.fetch(post("/api/decide", { target: "PLunsortedX", video: VID(7), action: "skip" }), env, CTX);
+  assert.equal(res.status, 200);
+  const h = await props(w, "/hand", env);
+  assert.equal(h.canDecide, true);
+  assert.deepEqual(h.groups[0].items.map((x) => x.action), ["skip", ""]);
+  assert.equal(h.groups[0].opens[0].to, 1);
+  const j = await (await w.fetch(new Request("https://mix.example/hand/0?format=json"), env, CTX)).json();
+  assert.deepEqual(j.videos, [VID(8)]);
+  // 手で追加の曲には、ほかの決定（追加など）は送れない
+  res = await w.fetch(post("/api/decide", { target: "PLunsortedX", video: VID(8), action: "add" }), env, CTX);
+  assert.equal(res.status, 404);
+  // 取り消し
+  res = await w.fetch(post("/api/decide", { target: "PLunsortedX", video: VID(7), action: "none" }), env, CTX);
+  assert.equal((await res.json()).record.action, "none");
+  // 記録済み（反映済み）は戻せない
+  const log = env.DECISIONS.get();
+  await log.ack([{ target: "PLother", video: VID(1), decided_at: (await log.get("PLother", VID(1))).decided_at, result: "recorded" }]);
+  res = await w.fetch(post("/api/decide", { target: "PLother", video: VID(1), action: "none" }), env, CTX);
+  assert.equal(res.status, 409);
+  assert.equal(stateLabel(await log.get("PLother", VID(1))), "管理しない曲として記録済み");
 });

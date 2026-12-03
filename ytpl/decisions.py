@@ -30,6 +30,7 @@ APPLIED_FIELDS = ("applied_at", "result", "error")
 # 再生リストに入れる決定。add：提案先に追加 / misc：提案先ではなく「その他の曲」に追加 /
 # other：提案先ではなく、選んだ別の再生リスト（dest）に追加。misc と other は、もとの提案先にはもう提案しない
 ADD_ACTIONS = ("add", "misc", "other")
+# skip：「管理しない」。どの再生リストにも入れず、data/skipped.yaml に記録する（すべての提案・追加の対象から外す）
 # 要確認のチャンネルへの指示の記録（提案の決定と同じ表に、target をこの値にして入れる。video はチャンネルID）
 CHANNEL_TARGET = "channel:review"
 
@@ -164,6 +165,10 @@ class Decisions:
         return [r for r in self.records.values()
                 if r.get("target") == CHANNEL_TARGET and r.get("action") in ("watch", "keep") and not r.get("applied_at")]
 
+    def pending_skips(self) -> list[dict]:
+        """まだ反映していない「管理しない」（data/skipped.yaml に記録する）。"""
+        return [r for r in self.records.values() if r.get("action") == "skip" and not r.get("applied_at")]
+
     def pending_rejects(self) -> list[dict]:
         return [r for r in self.records.values() if r.get("action") == "reject" and not r.get("applied_at")]
 
@@ -190,7 +195,7 @@ class Decisions:
         r = self.records.get((target, video)) if target else None
         if not r:
             return False
-        if r.get("action") == "reject":
+        if r.get("action") in ("reject", "skip"):
             return True
         return r.get("action") in ADD_ACTIONS and r.get("result") != "failed"
 

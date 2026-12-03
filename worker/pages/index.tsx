@@ -8,6 +8,7 @@ import { Badge } from '../src/components/ui/badge';
 import { Button } from '../src/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../src/components/ui/card';
 import { PageHeader, asOf } from '../src/components/page-header';
+import { SkipNotice } from '../src/components/skip-notice';
 import type { Props } from './index.server';
 
 // ミックスは YouTube Music か YouTube へリダイレクトするので、画面遷移ではなく普通のリンクで開く
@@ -48,7 +49,7 @@ function ManageLink({ href, icon, label, count, unit }: { href: string; icon: Re
   );
 }
 
-export default function Menu({ generatedAt, playlists, videos, tops, counts }: Props) {
+export default function Menu({ generatedAt, playlists, videos, tops, counts, skip }: Props) {
   return (
     <>
       <PageHeader title="オリジナルミックス">
@@ -129,6 +130,8 @@ export default function Menu({ generatedAt, playlists, videos, tops, counts }: P
           </Link>
         </CardContent>
       </Card>
+
+      <SkipNotice skip={skip} className="mt-6" />
 
       <p className="text-muted-foreground mt-6 text-xs">
         Android では、押したボタンのアプリ（YouTube Music / YouTube）を指定して開きます。
