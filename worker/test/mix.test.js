@@ -165,7 +165,7 @@ test("ルートのファイル構成（Void の routes/）", () => {
   const paths = ROUTE_TABLE.map((r) => `${Object.keys(r.module).filter((k) => k === k.toUpperCase()).join(",")} ${r.path}`).sort();
   assert.deepEqual(paths, [
     "GET /cleanup/:n", "GET /hand/:n", "GET /make", "GET /playlists", "GET /random", "GET /suggestions/:n", "GET /top/:name", "GET /api/catalog",
-    "GET /api/sync/decisions", "POST /api/decide", "POST /api/review/channel", "POST /api/sync/ack",
+    "GET /api/sync/decisions", "POST /api/decide", "POST /api/review/channel", "POST /api/review/skip", "POST /api/sync/ack",
   ].sort());
   // 画面は pages/（React）
   assert.deepEqual(PAGE_TABLE.map((p) => p.path).sort(), ["/", "/builder", "/cleanup", "/hand", "/reports", "/reports/:id", "/review", "/suggestions"]);
@@ -741,4 +741,26 @@ test("管理しない：どこにも入っていない提案の曲と、手で�
   res = await w.fetch(post("/api/decide", { target: "PLother", video: VID(1), action: "none" }), env, CTX);
   assert.equal(res.status, 409);
   assert.equal(stateLabel(await log.get("PLother", VID(1))), "管理しない曲として記録済み");
+});
+
+
+test("要確認：管理しない曲の食い違い（両方に入っている・記録から外した）と、確認済みにする", async () => {
+  setupWorld();
+  const env = { ...ENV, DECISIONS: fakeNamespace() };
+  const review = { version: 1, generated_at: null, items: [
+    { kind: "skip", id: VID(1), name: "曲1", channel: "A", where: ["その他の曲"], state: "both" },
+    { kind: "skip", id: VID(2), name: "曲2", where: ["夜の曲"], state: "released", since: "2026-12-04" } ] };
+  const w = createHandler(INDEX_DATA, SUG2, review);
+  const v = await props(w, "/review", env);
+  const sec = v.sections.find((s) => s.kind === "skip");
+  assert.deepEqual(sec.items.map((x) => [x.id, x.state, x.where, x.url]), [
+    [VID(1), "both", ["その他の曲"], `https://youtu.be/${VID(1)}`], [VID(2), "released", ["夜の曲"], `https://youtu.be/${VID(2)}`]]);
+  const send = (body) => w.fetch(post("/api/review/skip", body), env, CTX);
+  assert.equal((await send({ video: VID(1), action: "ok" })).status, 404);   // 両方に入っている曲は、消せば一覧から消える
+  assert.equal((await send({ video: VID(2), action: "delete" })).status, 400);
+  const res = await send({ video: VID(2), action: "ok" });
+  assert.equal(res.status, 200);
+  assert.equal((await res.json()).label, "確認済みにする（次回の同期で反映）");
+  const v2 = await props(w, "/review", env);
+  assert.equal(v2.sections.find((s) => s.kind === "skip").items[1].action, "ok");
 });

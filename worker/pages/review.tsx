@@ -1,4 +1,4 @@
-// 要確認：config.yaml で「# 要確認」が付いている項目（同期が data/mix/review.json に書き出したもの）
+// 要確認：config.yaml で「# 要確認」が付いている項目と、「管理しない曲」の食い違い（同期が data/mix/review.json に書き出したもの）
 import { Check, ExternalLink, EyeOff, PlayCircle, Undo2 } from 'lucide-react';
 import { useState } from 'react';
 import { Button } from '../src/components/ui/button';
@@ -17,6 +17,55 @@ const TIERS = [
   { key: 'occasional', label: 'ときどき（occasional）' },
 ];
 const NEW = '__new__';
+
+// 「管理しない曲」の食い違い：入っている再生リストと、記録から外した曲の「確認済みにする」
+function SkipDetail({ it, canDecide }: { it: Item; canDecide: boolean }) {
+  const [state, setState] = useState({ action: it.action, label: it.label, busy: false, error: '' });
+  const send = async (action: string) => {
+    setState((s) => ({ ...s, busy: true, error: '' }));
+    try {
+      const res = await fetch('/api/review/skip', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin',
+        body: JSON.stringify({ video: it.id, action }),
+      });
+      const r = (await res.json().catch(() => ({}))) as { error?: string; record?: { action: string } | null; label?: string };
+      if (!res.ok) throw new Error(r.error || String(res.status));
+      setState({ action: r.record?.action ?? '', label: r.label ?? '', busy: false, error: '' });
+    } catch (e) {
+      setState((s) => ({ ...s, busy: false, error: `送信できませんでした: ${(e as Error).message}` }));
+    }
+  };
+  const where = it.where.map((w) => `「${w}」`).join('');
+  return (
+    <div className="mt-1 space-y-2 text-sm">
+      {it.state === 'both' ? (
+        <p>
+          <b>両方に入っています：</b>「管理しない曲」と {where}。残したいなら「管理しない曲」から、要らないなら {where} から消してください。
+        </p>
+      ) : (
+        <p>
+          <b>記録から外しました</b>{it.since ? `（${it.since}）` : ''}：{where} にも入っていたため、管理しない曲として扱っていません。
+          要らない曲なら {where} から消してください（消した曲は、その再生リストにはもう入れません）。
+        </p>
+      )}
+      {it.state === 'released' && canDecide && (
+        <div className="flex flex-wrap items-center gap-2">
+          <Button size="sm" variant="outline" disabled={state.busy || state.action === 'ok'} onClick={() => send('ok')}>
+            <Check />確認済みにする
+          </Button>
+          {state.action === 'ok' && (
+            <Button size="sm" variant="ghost" disabled={state.busy} onClick={() => send('none')}>
+              <Undo2 />取り消し
+            </Button>
+          )}
+          <span className={`text-xs ${state.error ? 'text-destructive' : 'text-muted-foreground'}`}>
+            {state.busy ? '送信中…' : state.error || state.label}
+          </span>
+        </div>
+      )}
+    </div>
+  );
+}
 
 // チャンネルを監視対象にする（既存の項目に足す・新しい項目を作る）か、監視しないまま確認済みにする
 function ChannelActions({ it, entries }: { it: Item; entries: Entry[] }) {
@@ -88,7 +137,7 @@ export default function Review({ generatedAt, total, sections, entries, canDecid
   return (
     <>
       <PageHeader title="要確認">
-        {total} 件{asOf(generatedAt)}。config.yaml で「# 要確認」が付いている項目です。コメントを消すか項目を移すと、次の同期のあとにこの一覧から消えます。
+        {total} 件{asOf(generatedAt)}。config.yaml で「# 要確認」が付いている項目と、「管理しない曲」の食い違いです。対処すると、次の同期のあとにこの一覧から消えます。
       </PageHeader>
       <div className="space-y-6">
         {sections.length ? (
@@ -114,9 +163,10 @@ export default function Review({ generatedAt, total, sections, entries, canDecid
                         {it.name} <ExternalLink className="size-3" />
                       </a>
                       <p className="text-muted-foreground text-xs [overflow-wrap:anywhere]">
-                        <code>{it.id}</code>
+                        {s.kind === 'skip' ? it.channel : <code>{it.id}</code>}
                         {it.note ? `・${it.note}` : ''}
                       </p>
+                      {s.kind === 'skip' && <SkipDetail it={it} canDecide={canDecide} />}
                       {it.videoUrl && (
                         <a href={it.videoUrl} className="mt-1 inline-flex items-center gap-1 text-sm underline-offset-4 hover:underline">
                           <PlayCircle className="size-4" />理由の曲を YouTube で開く

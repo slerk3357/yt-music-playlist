@@ -43,11 +43,14 @@ const ID_RE = /^[0-9A-Za-z_-]{1,64}$/;
 // 要確認のチャンネルへの指示も同じ表に入れる（target がこの値、video はチャンネルID）
 export const CHANNEL_TARGET = "channel:review";
 export const CHANNEL_ACTIONS = ["watch", "keep", "none"];
+// 要確認の「管理しない曲」（管理している再生リストにも入っていたため記録から外した曲）を確認済みにする。video = 動画ID
+export const SKIP_REVIEW_TARGET = "skip:review";
 export const TIERS = ["top_favorites", "favorites", "occasional"];
 const CHANNEL_RE = /^UC[0-9A-Za-z_-]{22}$/;
 
 export function validIds(target, video) {
   if (target === CHANNEL_TARGET) return CHANNEL_RE.test(String(video || ""));
+  if (target === SKIP_REVIEW_TARGET) return /^[0-9A-Za-z_-]{11}$/.test(String(video || ""));
   return ID_RE.test(String(target || "")) && /^[0-9A-Za-z_-]{11}$/.test(String(video || ""));
 }
 
@@ -124,6 +127,24 @@ export class DecisionLog {
     return { ok: true, record: rec };
   }
 
+  /** 要確認の「管理しない曲」を確認済みにする（action ok）・取り消す（none）。info は {title, by}。 */
+  async decideSkipReview(video, action, info = {}) {
+    if (!validIds(SKIP_REVIEW_TARGET, video)) return { ok: false, status: 400, error: "動画IDが正しくありません" };
+    if (!["ok", "none"].includes(action)) return { ok: false, status: 400, error: "action は ok / none のどちらかです" };
+    const prev = await this.get(SKIP_REVIEW_TARGET, video);
+    if (prev?.applied_at && prev.result === "applied" && prev.action === "ok") {
+      return { ok: false, status: 409, error: "すでに確認済みです", record: prev };
+    }
+    if (!prev && action === "none") return { ok: true, record: null };
+    const rec = {
+      target: SKIP_REVIEW_TARGET, video, target_name: "要確認の管理しない曲",
+      title: info.title ?? prev?.title ?? null, channel: null, action, dest: null, dest_name: null,
+      decided_at: this.now(), by: info.by ?? null,
+    };
+    await this.repo.put(rec);
+    return { ok: true, record: rec };
+  }
+
   /**
    * 同期が反映した結果を記録する。results は [{target, video, decided_at, result, error?}]。
    * decided_at が今の記録と違う（同期が読んだあとに決め直した）ものは無視する。
@@ -150,6 +171,9 @@ const TIER_LABEL = { top_favorites: "特にお気に入り", favorites: "お気�
 
 export function stateLabel(rec) {
   if (!rec || rec.action === "none") return "";
+  if (rec.target === SKIP_REVIEW_TARGET) {
+    return rec.applied_at ? "確認済み" : "確認済みにする（次回の同期で反映）";
+  }
   if (rec.target === CHANNEL_TARGET) {
     const what = rec.action === "watch"
       ? `「${rec.dest_name}」（${TIER_LABEL[rec.dest] || rec.dest}）で監視する`

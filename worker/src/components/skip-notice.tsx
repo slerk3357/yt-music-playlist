@@ -19,7 +19,7 @@ export function SkipNotice({ skip, className }: { skip: SkipStatus; className?: 
       <AlertDescription>
         {skip.checkedAt ? (
           <p>
-            最終確認 <b>{skip.checkedAt}</b>（日本時間）：この時点で入っていた {skip.checkedCount} 曲は記録済みです。
+            最終確認 <b>{skip.checkedAt}</b>（日本時間）：この時点で入っていた {skip.checkedCount} 曲は確認済みです（管理している再生リストにも入っていた曲は記録せず、「要確認」に出しています）。
             {skip.checkedCount > 0 ? 'それまでに入れた曲は、再生リストから消して空にしてかまいません。' : ''}
             それより後に入れた曲は、次の同期で記録されるまで残してください。
           </p>

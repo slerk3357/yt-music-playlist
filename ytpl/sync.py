@@ -97,6 +97,18 @@ def write_review(path: Path, items: list[dict], now: datetime, entries: list[dic
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
+def skip_review_items(skipped, conflicts: list[dict]) -> list[dict]:
+    """要確認の「管理しない曲」：両方に入っている曲（state both。どちらかから消せば消える）と、
+    記録から外した曲（state released。画面で確認済みにすると消える）。"""
+    items = [{"kind": "skip", "id": c["video"], "name": c.get("title") or c["video"], "channel": c.get("channel"),
+              "where": c["where"], "state": "both"} for c in conflicts]
+    both = {c["video"] for c in conflicts}
+    items += [{"kind": "skip", "id": vid, "name": r.get("title") or vid, "channel": r.get("channel"),
+               "where": r.get("where") or [], "state": "released", "since": r.get("at")}
+              for vid, r in sorted(skipped.released.items()) if vid not in both]
+    return [{k: v for k, v in it.items() if v is not None} for it in items]
+
+
 def refresh_upcoming(yt: YouTube, catalog: Catalog, rep: Report) -> list[str]:
     """待機中（upcoming）・配信中（live）として記録した動画の情報を取り直す。
     終わったもの（liveBroadcastContent が none になったもの）を返す。取れなかった動画は記録をそのまま残す。"""
@@ -480,6 +492,8 @@ def run(config_path="config.yaml", data_dir="data", report_dir="reports",
     destinations: list[dict] = []       # 「別の再生リストに追加」で選べる追加先 [{"id", "name"}]
     cleanup_groups: list[dict] = []     # 整理リスト：手で消してほしい曲 [{"name", "id", "items": [...]}]
     skipped = Skipped(data / "skipped.yaml")   # 管理しない曲の記録
+    skip_checked = False                       # 今回「管理しない曲」の中身を読めたか
+    skip_conflicts: list[dict] = []            # 「管理しない曲」と管理している再生リストの両方に入っている曲（要確認）
     pids: dict[str, str | None] = {}       # 再生リストの key -> ID（途中で終わった場合も finish で使う）
     hand_groups: dict[str, dict] = {}
     fixed = rules.fixed_playlists(cfg)
@@ -512,7 +526,7 @@ def run(config_path="config.yaml", data_dir="data", report_dir="reports",
             rp.write_text(text, encoding="utf-8")
             # 「# 要確認」の項目（Worker の「要確認」画面用）。作成だけの実行でも書く（未登録の再生リストが増えるため）
             from .pull_config import review_items
-            write_review(data / "mix" / "review.json", review_items(cfg), now,
+            write_review(data / "mix" / "review.json", review_items(cfg) + skip_review_items(skipped, skip_conflicts), now,
                          [{"tier": key, "name": str(e.get("name") or "")} for key, _, _, e in rules.tier_entries(cfg)])
             if not create_only:
                 misc = {"id": pids["misc"], "name": fixed["misc"].name} if pids.get("misc") else None
@@ -562,6 +576,10 @@ def run(config_path="config.yaml", data_dir="data", report_dir="reports",
             rep.add("管理しない曲として記録（画面で選んだもの）", f"{rec.get('title') or rec['video']} / {rec.get('channel') or ''}")
         if not dry_run:
             decisions.mark(rec, "recorded", now.isoformat(timespec="seconds"))
+    for rec in decisions.pending_skip_reviews():
+        skipped.acknowledge(rec["video"])
+        if not dry_run:
+            decisions.mark(rec, "applied", now.isoformat(timespec="seconds"))
 
     fixed = rules.fixed_playlists(cfg)
     ignored = rules.ignored_playlist_ids(cfg)
@@ -578,9 +596,7 @@ def run(config_path="config.yaml", data_dir="data", report_dir="reports",
             if p["id"] in managed_ids and p["id"] not in ignored:
                 ledger.apply_snapshot(p["id"], p["title"], yt.playlist_items(p["id"]), today)
                 if p["id"] == skip_pid:
-                    # 1a. 「管理しない曲」の中身をすべて記録する（この時点までに入っていた曲は、再生リストを空にしてよい）
-                    for vid in skipped.record_playlist(ledger.present(skip_pid), now.isoformat(timespec="seconds"), today):
-                        rep.add("管理しない曲として記録（再生リストから）", _label(ledger.entry(skip_pid, vid), vid))
+                    skip_checked = True   # 記録は、ほかの再生リストを読んだあと（6.）で行う
         # 1c. 管理対象の再生リストの動画の投稿チャンネルは、すべて config.yaml で監視対象か ignore_channels の
         #     どちらかに書かれている状態にする。どちらにもないチャンネルは ignore_channels に「# 要確認」付きで追加する
         #     （監視したいチャンネルは、利用者が3分類に移す）
@@ -717,17 +733,34 @@ def run(config_path="config.yaml", data_dir="data", report_dir="reports",
         if pl.id and not pids[k]:
             rep.add("警告", f"「{pl.name}」の再生リストID {pl.id} が見つかりません")
 
-    # 管理しない曲：記録したあとで、管理している再生リスト（「未仕分け」以外）に新しく入れた曲は、気が変わったとして記録から外す
+    # 管理しない曲。管理している再生リスト（「未仕分け」以外）にも入っている曲は、「管理しない曲」に入れたのは
+    # 操作ミスとみなし（要らない曲は、その再生リストから消せば二度と入れないため）、記録しない・記録から外して要確認に出す
     managed = [p for k, p in pids.items() if p and k not in ("unsorted", *rules.UNMANAGED_FIXED)]
+
+    def kept_in(vid):
+        return [alive.get(p) or p for p in managed if ledger.status(p, vid) == "present"]
+
+    in_skip = ledger.present(pids["skip"]) if pids.get("skip") else []
+    skip_conflicts.clear()
+    for e in in_skip:
+        where = kept_in(e["video_id"])
+        if where:
+            skip_conflicts.append({"video": e["video_id"], "title": e.get("title"), "channel": e.get("channel_title"),
+                                   "where": where})
+            rep.add("要確認：「管理しない曲」と管理している再生リストの両方に入っている曲（記録しません。どちらかから消してください）",
+                    f"{_label(e, e['video_id'])}: {'、'.join(where)}")
+    if skip_checked:
+        both = {c["video"] for c in skip_conflicts}
+        for vid in skipped.record_playlist([e for e in in_skip if e["video_id"] not in both],
+                                           now.isoformat(timespec="seconds"), today, checked=len(in_skip)):
+            rep.add("管理しない曲として記録（再生リストから）", _label(ledger.entry(pids["skip"], vid), vid))
     for vid in sorted(skipped.ids()):
-        since = skipped.videos[vid].get("since") or ""
-        back = [alive.get(p) or p for p in managed if ledger.status(p, vid) == "present"
-                and ((ledger.entry(p, vid).get("first_seen") or "") > since)]
-        if back and not (pids.get("skip") and ledger.status(pids["skip"], vid) == "present"):
-            skipped_rec = skipped.remove(vid) or {}
-            skipped_rec = {"title": skipped_rec.get("title"), "channel_title": skipped_rec.get("channel")}
-            rep.add("管理しない曲の記録から外した（管理している再生リストに入れたため）",
-                    f"{_label(catalog.get(vid) or skipped_rec, vid)}: {'、'.join(back)}")
+        where = kept_in(vid)
+        if where:
+            rec = skipped.release(vid, where, today)
+            rep.add("要確認：管理しない曲の記録から外した（管理している再生リストにも入っているため）",
+                    f"{_label(catalog.get(vid) or {'title': rec.get('title'), 'channel_title': rec.get('channel')}, vid)}: "
+                    f"{'、'.join(where)}")
     # 記録した曲は、自動の追加・確認候補（提案・手で追加）から外す。config.yaml の include_video_ids で指定した曲は除く
     skip_ids = skipped.ids()
     for tg in targets:

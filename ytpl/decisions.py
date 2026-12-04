@@ -33,6 +33,8 @@ ADD_ACTIONS = ("add", "misc", "other")
 # skip：「管理しない」。どの再生リストにも入れず、data/skipped.yaml に記録する（すべての提案・追加の対象から外す）
 # 要確認のチャンネルへの指示の記録（提案の決定と同じ表に、target をこの値にして入れる。video はチャンネルID）
 CHANNEL_TARGET = "channel:review"
+# 要確認の「管理しない曲」（管理している再生リストにも入っていたため記録から外した曲）を確認済みにする。video = 動画ID、action ok
+SKIP_REVIEW_TARGET = "skip:review"
 
 
 class RemoteError(Exception):
@@ -164,6 +166,11 @@ class Decisions:
         """まだ反映していない、要確認のチャンネルへの指示（target が channel:review。watch：監視対象にする / keep：確認済み）。"""
         return [r for r in self.records.values()
                 if r.get("target") == CHANNEL_TARGET and r.get("action") in ("watch", "keep") and not r.get("applied_at")]
+
+    def pending_skip_reviews(self) -> list[dict]:
+        """まだ反映していない、要確認の「管理しない曲」の確認済み（target が skip:review、action ok）。"""
+        return [r for r in self.records.values()
+                if r.get("target") == SKIP_REVIEW_TARGET and r.get("action") == "ok" and not r.get("applied_at")]
 
     def pending_skips(self) -> list[dict]:
         """まだ反映していない「管理しない」（data/skipped.yaml に記録する）。"""

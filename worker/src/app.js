@@ -242,6 +242,24 @@ export async function reviewChannelRoute(c) {
   return json({ record: r.record, label: stateLabel(r.record) });
 }
 
+/** POST /api/review/skip 要確認の「管理しない曲」（記録から外した曲）を確認済みにする {video, action: ok|none} */
+export async function reviewSkipRoute(c) {
+  const log = c.get("decisions");
+  if (!log) return json({ error: "決定の保存先（D1）が使えません" }, 503);
+  if (c.req.header("Origin") !== new URL(c.req.url).origin) return json({ error: "送信元が違います" }, 403);
+  if (!String(c.req.header("Content-Type") || "").startsWith("application/json")) {
+    return json({ error: "JSON で送ってください" }, 415);
+  }
+  const body = (await c.req.json().catch(() => null)) || {};
+  const { review } = c.get("data");
+  // 今の要確認の一覧にある、記録から外した曲だけを受け付ける（両方に入っている曲は、どちらかから消せば一覧から消える）
+  const item = (review.items || []).find((it) => it.kind === "skip" && it.state === "released" && it.id === body.video);
+  if (!item) return json({ error: "この曲は今の要確認の一覧にありません（ページを読み込み直してください）" }, 404);
+  const r = await log.decideSkipReview(item.id, body.action, { title: item.name || null, by: c.get("email") || null });
+  if (!r.ok) return json({ error: r.error, record: r.record ?? null }, r.status);
+  return json({ record: r.record, label: stateLabel(r.record) });
+}
+
 /** POST /api/sync/ack 毎日の同期が反映結果を返す {results: [...]} */
 export async function syncAckRoute(c) {
   const log = c.get("decisions");

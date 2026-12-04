@@ -1,6 +1,6 @@
 // 画面（pages/ の React コンポーネント）に渡すデータを作る。ページの loader（*.server.ts）から使う。
 // React に依存しない普通の関数なので、node --test でそのまま確かめられる。
-import { ADD_ACTIONS, CHANNEL_TARGET, isFixed, stateLabel } from "./decisions.js";
+import { ADD_ACTIONS, CHANNEL_TARGET, SKIP_REVIEW_TARGET, isFixed, stateLabel } from "./decisions.js";
 import { MAX_VIDEOS } from "./mix.js";
 
 // 同期が書き出すデータ（data/mix/suggestions.json・review.json・index.json）の形
@@ -18,7 +18,11 @@ export type Suggestions = {
   skip?: SkipInfo | null;
 };
 export type SkipInfo = { id: string | null; name: string; checked_at: string | null; checked_count?: number; recorded?: number };
-export type ReviewItem = { kind: string; id: string; name?: string; note?: string; section?: string; video?: string };
+export type ReviewItem = {
+  kind: string; id: string; name?: string; note?: string; section?: string; video?: string;
+  // kind skip（管理しない曲）：入っている管理中の再生リスト、both（両方に入っている）/ released（記録から外した）、外した日
+  channel?: string; where?: string[]; state?: string; since?: string;
+};
 export type Review = { version: number; generated_at: string | null; items: ReviewItem[]; entries?: { tier: string; name: string }[] };
 export type MixIndex = {
   generated_at?: string | null;
@@ -230,9 +234,17 @@ export const REVIEW_KINDS = {
       + "管理外のままでよければ、ignore_playlists のその行の「# 要確認…」のコメントを消します。",
     link: (id: string) => `https://www.youtube.com/playlist?list=${encodeURIComponent(id)}`,
   },
+  skip: {
+    title: "管理しない曲（管理している再生リストにも入っている曲）",
+    about: "「管理しない曲」の再生リストに入れた曲が、管理している再生リスト（未仕分け以外）にも入っていました。"
+      + "要らない曲は元の再生リストから消せば二度と入れないので、「管理しない曲」に入れたのは操作ミスとみなし、管理しない曲としては記録していません（記録済みだったものは外しました）。",
+    todo: "「両方に入っています」の曲は、残したいなら「管理しない曲」から、要らないなら元の再生リストから消します（次の同期で一覧から消えます）。"
+      + "「記録から外しました」の曲は、そのままでよければ「確認済みにする」を押します。",
+    link: (id: string) => `https://youtu.be/${encodeURIComponent(id)}`,
+  },
 };
 
-/** 要確認（config.yaml で「# 要確認」が付いている項目） */
+/** 要確認（config.yaml で「# 要確認」が付いている項目と、管理しない曲の食い違い） */
 export function reviewView(review: Review, decisions: Decisions | null = null) {
   const items = review.items || [];
   return {
@@ -248,9 +260,14 @@ export function reviewView(review: Review, decisions: Decisions | null = null) {
         // 理由になった曲（config.yaml のコメントにあるリンク）
         videoUrl: it.video ? `https://youtu.be/${encodeURIComponent(it.video)}` : null,
         ...(() => {
-          const rec = kind === "channel" && decisions ? decisions.get(`${CHANNEL_TARGET}:${it.id}`) : null;
+          const target = kind === "channel" ? CHANNEL_TARGET : kind === "skip" ? SKIP_REVIEW_TARGET : null;
+          const rec = target && decisions ? decisions.get(`${target}:${it.id}`) : null;
           return { action: rec?.action || "", tier: String(rec?.dest || ""), entry: String(rec?.dest_name || ""), label: stateLabel(rec) };
         })(),
+        channel: String(it.channel || ""),
+        where: (it.where || []).map(String),
+        state: String(it.state || ""),
+        since: String(it.since || ""),
       })),
     })).filter((s) => s.items.length),
   };

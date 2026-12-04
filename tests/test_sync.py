@@ -1161,34 +1161,56 @@ def test_skip_playlist_is_recorded_and_can_be_emptied(tmp_path):
     run(yt=yt, now=day(1, 10), remote=None, **kw(tmp_path))
     skip = _skip_pid(tmp_path)
     assert yt.pl[skip]["title"] == "管理しない曲"
-    yt.pl["PLmisc"]["items"].append("c3")
-    run(yt=yt, now=day(1, 11), remote=None, **kw(tmp_path))
-    assert "朝の曲 / キャロル" in (tmp_path / "reports/suggestions.md").read_text(encoding="utf-8")
-    # 管理しない曲に入れる（その他の曲には前から入っている → 記録は外れない）
     yt.pl[skip]["items"].append("c3")
     text = run(yt=yt, now=day(1, 12), remote=None, **kw(tmp_path))
     assert "管理しない曲として記録（再生リストから）" in text
     data = json.loads((tmp_path / "data/mix/suggestions.json").read_text(encoding="utf-8"))
     assert data["skip"]["id"] == skip and data["skip"]["checked_at"].startswith("2026-01-12")
     assert data["skip"]["checked_count"] == 1 and data["skip"]["recorded"] == 1
-    assert not any(it["id"] == "c3" for g in data["groups"] for it in g["items"])
     saved = load_yaml(tmp_path / "data/skipped.yaml")
     assert saved["videos"]["c3"]["since"] == "2026-01-12" and saved["videos"]["c3"]["by"] == "playlist"
     # 記録したので空にしてよい。空にしても記録は残り、「消えた曲」としては知らせない
     yt.pl[skip]["items"].clear()
     text = run(yt=yt, now=day(1, 13), remote=None, **kw(tmp_path))
-    assert "朝の曲" not in text.split("再生リストから消えた曲")[-1] if "再生リストから消えた曲" in text else True
+    assert "朝の曲" not in text
     data = json.loads((tmp_path / "data/mix/suggestions.json").read_text(encoding="utf-8"))
     assert data["skip"]["checked_count"] == 0 and data["skip"]["recorded"] == 1
-    assert not any(it["id"] == "c3" for g in data["groups"] for it in g["items"])
-    # ミックスには使わない
     index = json.loads((tmp_path / "data/mix/index.json").read_text(encoding="utf-8"))
     assert skip not in {p["id"] for p in index["playlists"]}
-    # 記録のあとで管理している再生リストに入れたら、気が変わったものとして記録から外す
-    yt.pl["PLaliceOther"]["items"].append("c3")
-    text = run(yt=yt, now=day(1, 14), remote=None, **kw(tmp_path))
-    assert "管理しない曲の記録から外した" in text
-    assert "c3" not in (load_yaml(tmp_path / "data/skipped.yaml")["videos"] or {})
+
+
+def test_skip_and_managed_playlist_both(tmp_path):
+    """管理している再生リスト（未仕分け以外）にも入っている曲は、管理しないとして記録しない・記録から外し、要確認に出す。"""
+    import json
+    yt = setup(tmp_path)
+    run(yt=yt, now=day(1, 10), remote=None, **kw(tmp_path))
+    skip = _skip_pid(tmp_path)
+    yt.pl[skip]["items"].append("c3")
+    run(yt=yt, now=day(1, 11), remote=None, **kw(tmp_path))
+    assert "c3" in load_yaml(tmp_path / "data/skipped.yaml")["videos"]
+    # 両方に入っている → 記録から外し、要確認（both）
+    yt.pl["PLmisc"]["items"].append("c3")
+    text = run(yt=yt, now=day(1, 12), remote=None, **kw(tmp_path))
+    assert "要確認：「管理しない曲」と管理している再生リストの両方に入っている曲" in text
+    assert "要確認：管理しない曲の記録から外した" in text
+    saved = load_yaml(tmp_path / "data/skipped.yaml")
+    assert "c3" not in (saved["videos"] or {}) and saved["released"]["c3"]["where"] == ["その他の曲"]
+    review = json.loads((tmp_path / "data/mix/review.json").read_text(encoding="utf-8"))
+    items = [it for it in review["items"] if it["kind"] == "skip"]
+    assert [(it["id"], it["state"], it["where"]) for it in items] == [("c3", "both", ["その他の曲"])]
+    assert json.loads((tmp_path / "data/mix/suggestions.json").read_text(encoding="utf-8"))["skip"]["checked_count"] == 1
+    # 「管理しない曲」から消した → 記録から外したことの要確認（released）が残る
+    yt.pl[skip]["items"].clear()
+    run(yt=yt, now=day(1, 13), remote=None, **kw(tmp_path))
+    review = json.loads((tmp_path / "data/mix/review.json").read_text(encoding="utf-8"))
+    assert [(it["id"], it["state"]) for it in review["items"] if it["kind"] == "skip"] == [("c3", "released")]
+    # 画面で確認済みにすると消える
+    remote = FakeRemote([D_("skip:review", "c3", "ok", title="朝の曲")])
+    run(yt=yt, now=day(1, 14), remote=remote, **kw(tmp_path))
+    assert {r["video"]: r["result"] for r in remote.acks[-1]} == {"c3": "applied"}
+    review = json.loads((tmp_path / "data/mix/review.json").read_text(encoding="utf-8"))
+    assert not [it for it in review["items"] if it["kind"] == "skip"]
+    assert not load_yaml(tmp_path / "data/skipped.yaml")["released"]
 
 
 def test_skip_decision_from_worker(tmp_path):
@@ -1196,16 +1218,13 @@ def test_skip_decision_from_worker(tmp_path):
     import json
     yt = setup(tmp_path)
     run(yt=yt, now=day(1, 10), remote=None, **kw(tmp_path))
-    yt.pl["PLmisc"]["items"].append("c3")
-    run(yt=yt, now=day(1, 11), remote=None, **kw(tmp_path))
     remote = FakeRemote([D_("PLaliceOther", "c3", "skip", title="朝の曲 / キャロル", channel="キャロル")])
-    text = run(yt=yt, now=day(1, 12), remote=remote, **kw(tmp_path))
+    text = run(yt=yt, now=day(1, 11), remote=remote, **kw(tmp_path))
     assert "管理しない曲として記録（画面で選んだもの）" in text
     assert {r["video"]: r["result"] for r in remote.acks[-1]} == {"c3": "recorded"}
     assert load_yaml(tmp_path / "data/skipped.yaml")["videos"]["c3"]["by"] == "worker"
     groups = json.loads((tmp_path / "data/mix/suggestions.json").read_text(encoding="utf-8"))["groups"]
     assert not any(it["id"] == "c3" for g in groups for it in g["items"])
-    assert "c3" not in titles(yt)["その他アリス"]
 
 
 def test_skipped_song_left_in_unsorted_is_in_cleanup(tmp_path):
