@@ -376,6 +376,11 @@ class Ledger:
     def present(self, pid: str) -> list[dict]:
         return [e for e in self.docs.get(pid, {}).get("items", {}).values() if e.get("status") == "present"]
 
+    def present_or_pending(self, pid: str) -> list[dict]:
+        """入っている曲と、入れることが決まっていてクォータの都合でまだ入れていない曲（pending。手で追加を含む）。"""
+        return [e for e in self.docs.get(pid, {}).get("items", {}).values()
+                if e.get("status") in ("present", "pending")]
+
     def save(self) -> None:
         used: set[str] = set()
         for pid, doc in self.docs.items():

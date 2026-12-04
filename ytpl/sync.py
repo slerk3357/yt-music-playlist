@@ -687,7 +687,9 @@ def run(config_path="config.yaml", data_dir="data", report_dir="reports",
     n_songs = len(cfg.songs())
     counted = [pid for pid in (resolve(pl) for pl in rules.promotion_playlists(cfg)) if pid]
     if not quota_hit and counted:
-        entries = [e for pid in counted for e in ledger.present(pid)]
+        # 入っている曲と、自動の追加・画面で決めた追加のうちクォータの都合でまだ入れていない曲（pending）を数える。
+        # 「管理しない曲」に記録した曲は除く
+        entries = [e for pid in counted for e in ledger.present_or_pending(pid) if e["video_id"] not in skipped]
         for c in rules.promotion_candidates(cfg, entries, idx, roles):
             cfg.append_song({"name": c["name"], "playlist": {"name": c["name"]}, "aliases": c["aliases"],
                              "promoted_at": today, "promoted_versions": c["versions"]})
@@ -865,8 +867,8 @@ def run(config_path="config.yaml", data_dir="data", report_dir="reports",
     for g in hand_groups.values():
         ids_ = [it["id"] for it in g["items"]]
         sec = (f"手で追加してほしい曲（クォータの節約。ミックスAPIの「手で追加してほしい曲」から YouTube Music アプリで開き、"
-               f"一時リストを再生リストに保存してください。YouTube アプリではまとめて保存できません。"
-               f"下のリンクは曲の確認用（YouTube）。入れない曲は「管理しない曲」へ。次の同期で確認します）")
+               f"一時リストをまとめて再生リストに保存してください（YouTube アプリでは1曲ずつの保存になります）。"
+               f"下のリンクは YouTube で開きます。入れない曲は「管理しない曲」へ。次の同期で確認します）")
         for i in range(0, len(ids_), 50):
             chunk = ids_[i:i + 50]
             rep.add(sec, f"{g['name']}: {i + 1}〜{i + len(chunk)}曲目（全 {len(ids_)} 曲） "

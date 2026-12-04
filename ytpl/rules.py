@@ -912,9 +912,10 @@ def promotion_candidates(cfg: Config, entries: list[dict], idx: Index, roles: di
     """昇格の候補：管理している再生リストに入っている曲のうち、本家/カバーが min_versions 曲以上ある曲
     （同じ人の同じ音源は1曲と数える）。
 
-    entries は台帳の項目（video_id, title, channel_id, channel_title）で、数える対象の再生リストに**入っている**曲だけ
+    entries は台帳の項目（video_id, title, channel_id, channel_title）で、数える対象の再生リストに**入っている**曲と、
+    入れることが決まっていてクォータの都合でまだ入れていない曲（pending。自動の追加・画面で決めた追加・手で追加）
     （「その他の曲」・「○○チャンネル」・「その他○○」・specials など。未仕分け・却下・お気に入りの曲は除く）。
-    追加の提案の段階の曲（まだどこにも入っていない曲）は、入るかどうか分からないので数えない。
+    追加の提案の段階の曲（まだ決めていない曲）は、入るかどうか分からないので数えない。
     曲名はタイトルからアーティスト名の部分を除いて取り出し、数えるのは曲名の候補が完全に一致する動画だけ。
     """
     p = cfg.section("promotion")

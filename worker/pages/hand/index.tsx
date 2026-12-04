@@ -93,7 +93,7 @@ function GroupCard({ g, canDecide }: { g: Group; canDecide: boolean }) {
             </Button>
             <Button asChild size="sm" variant="outline">
               <AppLink href={o.youtube}>
-                <MonitorPlay />YouTube（確認用）
+                <MonitorPlay />YouTube で開く
               </AppLink>
             </Button>
           </div>
@@ -131,7 +131,7 @@ export default function Hand({ generatedAt, total, canDecide, skip, groups }: Pr
         <CardContent>
           <ol className="list-decimal space-y-1 pl-5 text-sm">
             <li>
-              下のボタンで、曲を一時リストとして <b>YouTube Music アプリ</b>で開きます（YouTube アプリでは一時リストをまとめて保存できません）。
+              下のボタンで、曲を一時リストとして <b>YouTube Music アプリ</b>で開きます（YouTube アプリでは一時リストをまとめて保存できず、1曲ずつの保存になります）。
             </li>
             <li>一時リストを再生リストに保存するメニューから、見出しの再生リスト（例：「{groups[0]?.name ?? '未仕分け'}」）を選んで、まとめて保存します。</li>
             <li>50曲を超える場合は、ボタンごとに繰り返します。</li>

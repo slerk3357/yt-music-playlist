@@ -1218,3 +1218,17 @@ def test_skipped_song_left_in_unsorted_is_in_cleanup(tmp_path):
     cl = json.loads((tmp_path / "data/mix/suggestions.json").read_text(encoding="utf-8"))["cleanup"]
     by = {g["name"]: {it["id"]: it for it in g["items"]} for g in cl}
     assert "管理しない曲" in by["未仕分け"]["c3"]["reason"]
+
+
+def test_promotion_counts_pending_adds(tmp_path):
+    """クォータの都合でまだ入れていない追加（台帳の pending）も昇格の数に入れる。「管理しない曲」は数えない。"""
+    from ytpl.store import Ledger
+    yt = setup(tmp_path)
+    yt.pl["PLmisc"]["items"] = ["c2"]
+    run(yt=yt, now=day(1, 10), remote=None, **kw(tmp_path))
+    led = Ledger(tmp_path / "data/playlists")
+    e = led.entry("PLbob", "b1")
+    e.update({"title": "【cover】夜の曲 / ボブ", "channel_id": B, "channel_title": "ボブ", "first_seen": "2026-01-10", "status": "pending"})
+    led.save()
+    text = run(yt=yt, now=day(1, 11), remote=None, **kw(tmp_path))
+    assert "お気に入りの曲に昇格" in text and "夜の曲（2 曲）" in text
