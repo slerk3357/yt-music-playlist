@@ -36,7 +36,7 @@ def dump_yaml(path: Path, data) -> None:
 DEFAULTS = {
     "playlist_privacy": "private",
     "quota": {"daily_budget": 9000, "write_reserve": 2000},
-    # 手で追加してもらう再生リスト（クォータの節約）。mode: overflow（入りきらない日だけ）/ always / never。
+    # 手動で追加してもらう再生リスト（クォータの節約）。mode: overflow（入りきらない日だけ）/ always / never。
     # playlists は "unsorted"・"misc" か、再生リストの name
     "hand_add": {"mode": "overflow", "playlists": ["unsorted", "misc"]},
     "playlists": {"unsorted": {"name": "未仕分け"}, "misc": {"name": "その他の曲"}},
@@ -343,7 +343,7 @@ class Ledger:
                     e["unavailable_since"] = today
                 e["status"] = "unavailable"
             else:
-                if e.get("hand_since"):        # 手で追加してもらうよう頼んでいた曲が入った
+                if e.get("hand_since"):        # 手動で追加してもらうよう頼んでいた曲が入った
                     e.pop("hand_since")
                     e["hand_done"] = today
                 e["status"] = "present"
@@ -377,7 +377,7 @@ class Ledger:
         return [e for e in self.docs.get(pid, {}).get("items", {}).values() if e.get("status") == "present"]
 
     def present_or_pending(self, pid: str) -> list[dict]:
-        """入っている曲と、入れることが決まっていてクォータの都合でまだ入れていない曲（pending。手で追加を含む）。"""
+        """入っている曲と、入れることが決まっていてクォータの都合でまだ入れていない曲（pending。手動で追加を含む）。"""
         return [e for e in self.docs.get(pid, {}).get("items", {}).values()
                 if e.get("status") in ("present", "pending")]
 

@@ -300,9 +300,16 @@ def test_quota_carry_over(tmp_path):
     pending = sum(1 for p in (tmp_path / "data/playlists").glob("*.yaml")
                   for e in load_yaml(p)["items"] if e["status"] == "pending")
     assert pending > 0
+    # 書き込み待ち（クォータで入れられなかった曲）も、手動で追加してほしい曲に載せる
+    import json
+    hand = json.loads((tmp_path / "data/mix/suggestions.json").read_text(encoding="utf-8"))["hand"]
+    items = [it for g in hand for it in g["items"]]
+    assert len(items) == pending and any(it.get("waiting") for it in items)
     yt.budget, yt.used = 10000, 0
     run(yt=yt, now=day(1, 11), **kw(tmp_path))
     assert set(titles(yt)["星の歌"]) == {"o1", "a2", "c1"}
+    hand = json.loads((tmp_path / "data/mix/suggestions.json").read_text(encoding="utf-8"))["hand"]
+    assert not [it for g in hand for it in g["items"]]
     assert sum(1 for t in titles(yt) if t == "星の歌") == 1    # 再生リストを二重に作らない
 
 
@@ -379,7 +386,7 @@ def test_create_only_and_no_duplicate(tmp_path):
 
 
 def test_new_songs_before_backlog(tmp_path):
-    """新曲（未仕分け・○○チャンネル）が、取り込み待ちより先に追加される（手で追加してもらう機能は使わない場合）。"""
+    """新曲（未仕分け・○○チャンネル）が、取り込み待ちより先に追加される（手動で追加してもらう機能は使わない場合）。"""
     yt = setup(tmp_path, CONFIG.replace("promotion:", "quota:\n  write_reserve: 0\nhand_add:\n  mode: \"never\"\npromotion:"))
     run(yt=yt, now=day(1, 10), **kw(tmp_path))
     # 新しい曲名を songs に足す（過去の曲が取り込み待ちになる）と同時に、新曲を2つ公開
@@ -877,7 +884,7 @@ def test_hand_add_when_quota_is_tight(tmp_path):
     t = titles(yt)
     assert "a6" in t["アリスチャンネル"]                 # 空いたクォータはほかの再生リストに使う
     assert "d6" not in t["未仕分け"] and "d7" not in t["未仕分け"]
-    assert "手で追加してほしい曲" in text and "watch_videos?video_ids=" in text
+    assert "手動で追加してほしい曲" in text and "watch_videos?video_ids=" in text
     hand = json.loads((tmp_path / "data/mix/suggestions.json").read_text(encoding="utf-8"))["hand"]
     assert [(g["name"], sorted(it["id"] for it in g["items"])) for g in hand] == [("未仕分け", ["d6", "d7"])]
     from ytpl.store import Ledger
@@ -899,7 +906,7 @@ def test_hand_add_always(tmp_path):
     run(yt=yt, now=day(1, 10), **kw(tmp_path))
     yt.v["d6"] = V("d6", "別の曲 / デイブ", D, "03-02")
     text = run(yt=yt, now=day(3, 10), **kw(tmp_path))
-    assert "d6" not in titles(yt)["未仕分け"] and "手で追加してほしい曲" in text
+    assert "d6" not in titles(yt)["未仕分け"] and "手動で追加してほしい曲" in text
 
 
 def test_favorites_backlog_is_suggested_once(tmp_path):

@@ -411,7 +411,7 @@ test("stateLabel：その他の曲に追加", () => {
   assert.equal(stateLabel({ action: "misc", applied_at: "x", result: "added" }), "「その他の曲」に追加済み");
 });
 
-test("手で追加してほしい曲：メニューのお知らせ・手順・YouTube Music で開く", async () => {
+test("手動で追加してほしい曲：メニューのお知らせ・手順・YouTube Music で開く", async () => {
   setupWorld();
   const ids = Array.from({ length: 51 }, (_, i) => VID(100 + i));
   const sug = { ...SUG2, hand: [{ name: "未仕分け", id: "PLunsortedX", items: ids.map((id) => ({ id, title: `曲${id}`, channel: "B" })) }] };
@@ -693,7 +693,7 @@ test("要確認のチャンネル：監視対象にする・確認済みにす�
 // ---- 管理しない曲 ----
 const SKIP = { id: "PLskipX", name: "管理しない曲", checked_at: "2026-12-03T19:17:00+00:00", checked_count: 2, recorded: 5 };
 
-test("管理しない曲：最終確認の日時をメニュー・提案・手で追加に出す", async () => {
+test("管理しない曲：最終確認の日時をメニュー・提案・手動で追加に出す", async () => {
   setupWorld();
   const hand = [{ name: "未仕分け", id: "PLunsortedX", items: [{ id: VID(7), title: "曲7" }] }];
   const w = createHandler(INDEX_DATA, { ...SUG2, hand, skip: SKIP });
@@ -705,7 +705,7 @@ test("管理しない曲：最終確認の日時をメニュー・提案・手�
   assert.equal((await props(createHandler(INDEX_DATA, SUG2), "/")).skip, null);   // 前の版のデータ
 });
 
-test("管理しない：どこにも入っていない提案の曲と、手で追加の曲だけ。一時リストから外れる", async () => {
+test("管理しない：どこにも入っていない提案の曲と、手動で追加の曲だけ。一時リストから外れる", async () => {
   setupWorld();
   const env = { ...ENV, DECISIONS: fakeNamespace() };
   const sug = { ...SUG2,
@@ -720,7 +720,7 @@ test("管理しない：どこにも入っていない提案の曲と、手で�
   // 今どこかに入っている曲は「却下」を使う
   res = await w.fetch(post("/api/decide", { target: "PLother", video: VID(2), action: "skip" }), env, CTX);
   assert.equal(res.status, 400);
-  // 手で追加の曲
+  // 手動で追加の曲
   res = await w.fetch(post("/api/decide", { target: "PLunsortedX", video: VID(7), action: "skip" }), env, CTX);
   assert.equal(res.status, 200);
   const h = await props(w, "/hand", env);
@@ -729,7 +729,7 @@ test("管理しない：どこにも入っていない提案の曲と、手で�
   assert.equal(h.groups[0].opens[0].to, 1);
   const j = await (await w.fetch(new Request("https://mix.example/hand/0?format=json"), env, CTX)).json();
   assert.deepEqual(j.videos, [VID(8)]);
-  // 手で追加の曲には、ほかの決定（追加など）は送れない
+  // 手動で追加の曲には、ほかの決定（追加など）は送れない
   res = await w.fetch(post("/api/decide", { target: "PLunsortedX", video: VID(8), action: "add" }), env, CTX);
   assert.equal(res.status, 404);
   // 取り消し

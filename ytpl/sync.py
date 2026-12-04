@@ -570,7 +570,7 @@ def run(config_path="config.yaml", data_dir="data", report_dir="reports",
     apply_channel_instructions(cfg, decisions, rep, now, dry_run)
     roles = rules.channel_roles(cfg)
 
-    # 1e. 「管理しない」にした曲（Worker の「追加の提案」「手で追加」の画面で選んだもの）を記録する
+    # 1e. 「管理しない」にした曲（Worker の「追加の提案」「手動で追加」の画面で選んだもの）を記録する
     for rec in decisions.pending_skips():
         if skipped.add(rec["video"], today, title=rec.get("title"), channel=rec.get("channel"), by="worker"):
             rep.add("管理しない曲として記録（画面で選んだもの）", f"{rec.get('title') or rec['video']} / {rec.get('channel') or ''}")
@@ -761,7 +761,7 @@ def run(config_path="config.yaml", data_dir="data", report_dir="reports",
             rep.add("要確認：管理しない曲の記録から外した（管理している再生リストにも入っているため）",
                     f"{_label(catalog.get(vid) or {'title': rec.get('title'), 'channel_title': rec.get('channel')}, vid)}: "
                     f"{'、'.join(where)}")
-    # 記録した曲は、自動の追加・確認候補（提案・手で追加）から外す。config.yaml の include_video_ids で指定した曲は除く
+    # 記録した曲は、自動の追加・確認候補（提案・手動で追加）から外す。config.yaml の include_video_ids で指定した曲は除く
     skip_ids = skipped.ids()
     for tg in targets:
         tg.auto -= skip_ids - tg.inc
@@ -868,8 +868,8 @@ def run(config_path="config.yaml", data_dir="data", report_dir="reports",
     def title_of(vid, pid):
         return (catalog.get(vid) or {}).get("title") or (decided.get((pid, vid)) or {}).get("title")
 
-    # 7b. 手で追加してもらう分（クォータの節約）。対象の再生リストの曲は、API で入れずに一時リストで渡す
-    #     （Worker の「手で追加してほしい曲」と、レポートのリンク）。次のバックアップで入っていれば追加済みになる
+    # 7b. 手動で追加してもらう分（クォータの節約）。対象の再生リストの曲は、API で入れずに一時リストで渡す
+    #     （Worker の「手動で追加してほしい曲」と、レポートのリンク）。次のバックアップで入っていれば追加済みになる
     hcfg = cfg.section("hand_add")
     hand_names = set(hcfg.get("playlists") or [])
     mode = hcfg.get("mode") or "overflow"
@@ -884,11 +884,18 @@ def run(config_path="config.yaml", data_dir="data", report_dir="reports",
             hand = [(pl, vid) for pl, vid, _ in plan if is_hand(pl) and pids.get(pl.key)]
             plan = [x for x in plan if not (is_hand(x[0]) and pids.get(x[0].key))]
     hand_groups.clear()
-    for pl, vid in hand:
+
+    def hand_item(pl, vid, waiting: bool) -> None:
+        """「手動で追加してほしい曲」に載せる。waiting は、API で入れる予定だったがクォータの都合で入れられなかった曲。"""
         pid = pids[pl.key]
-        v = catalog.get(vid) or {}
         g = hand_groups.setdefault(pid, {"name": pl.name, "id": pid, "items": []})
-        g["items"].append({"id": vid, "title": v.get("title") or title_of(vid, pid), "channel": v.get("channel_title")})
+        if any(it["id"] == vid for it in g["items"]):
+            return
+        v = catalog.get(vid) or {}
+        it = {"id": vid, "title": v.get("title") or title_of(vid, pid), "channel": v.get("channel_title")}
+        if waiting:
+            it["waiting"] = True
+        g["items"].append(it)
         if not dry_run:
             e = ledger.entry(pid, vid)
             e.setdefault("title", v.get("title") or title_of(vid, pid))
@@ -897,15 +904,9 @@ def run(config_path="config.yaml", data_dir="data", report_dir="reports",
             e.setdefault("first_seen", today)
             e.setdefault("hand_since", today)
             e["status"] = "pending"
-    for g in hand_groups.values():
-        ids_ = [it["id"] for it in g["items"]]
-        sec = (f"手で追加してほしい曲（クォータの節約。ミックスAPIの「手で追加してほしい曲」から YouTube Music アプリで開き、"
-               f"一時リストをまとめて再生リストに保存してください（YouTube アプリでは1曲ずつの保存になります）。"
-               f"下のリンクは YouTube で開きます。入れない曲は「管理しない曲」へ。次の同期で確認します）")
-        for i in range(0, len(ids_), 50):
-            chunk = ids_[i:i + 50]
-            rep.add(sec, f"{g['name']}: {i + 1}〜{i + len(chunk)}曲目（全 {len(ids_)} 曲） "
-                         f"https://www.youtube.com/watch_videos?video_ids={','.join(chunk)}")
+
+    for pl, vid in hand:
+        hand_item(pl, vid, False)
 
     # 8. 実行（追加のみ）
     if not quota_hit:
@@ -956,6 +957,22 @@ def run(config_path="config.yaml", data_dir="data", report_dir="reports",
             quota_hit = True
             left = sum(1 for pl, v, _ in plan if ledger.status(pids.get(pl.key) or "", v) in ("pending", None))
             rep.add("警告", f"クォータ上限のため {left} 件を次回に持ち越します（台帳では pending）")
+
+    # 8-2. 書き込み待ち：API で入れる予定だったが、クォータの都合で今回入れられなかった曲も「手動で追加してほしい曲」に載せる
+    #      （次の同期でもシステムが入れようとする。先に手動で入れれば、入っている曲は入れない）
+    if not dry_run:
+        for pl, vid, _ in plan:
+            if pids.get(pl.key) and ledger.status(pids[pl.key], vid) in ("pending", None):
+                hand_item(pl, vid, True)
+    for g in hand_groups.values():
+        ids_ = [it["id"] for it in g["items"]]
+        sec = (f"手動で追加してほしい曲（クォータの節約・書き込み待ち。ミックスAPIの「手動で追加してほしい曲」から YouTube Music アプリで開き、"
+               f"一時リストをまとめて再生リストに保存してください（YouTube アプリでは1曲ずつの保存になります）。"
+               f"下のリンクは YouTube で開きます。入れない曲は「管理しない曲」へ。次の同期で確認します）")
+        for i in range(0, len(ids_), 50):
+            chunk = ids_[i:i + 50]
+            rep.add(sec, f"{g['name']}: {i + 1}〜{i + len(chunk)}曲目（全 {len(ids_)} 曲） "
+                         f"https://www.youtube.com/watch_videos?video_ids={','.join(chunk)}")
 
     # 8a. 決定の反映結果を記録する（クォータ切れで入れられなかった「追加」は、次回また試す）
     if not dry_run:

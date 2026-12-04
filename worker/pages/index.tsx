@@ -60,7 +60,7 @@ export default function Menu({ generatedAt, playlists, videos, tops, counts, ski
         {counts.hand > 0 && (
           <Alert variant="warning">
             <Hand />
-            <AlertTitle>手で追加してほしい曲が {counts.hand} 曲あります</AlertTitle>
+            <AlertTitle>手動で追加してほしい曲が {counts.hand} 曲あります</AlertTitle>
             <AlertDescription>
               <Link href="/hand" className="underline underline-offset-4">手順と一時リストを開く</Link>
             </AlertDescription>
@@ -121,7 +121,7 @@ export default function Menu({ generatedAt, playlists, videos, tops, counts, ski
         </CardHeader>
         <CardContent className="space-y-1 px-2">
           <ManageLink href="/suggestions" icon={<ListPlus className="size-4" />} label="追加の提案" count={counts.suggestions} unit="件" />
-          <ManageLink href="/hand" icon={<Hand className="size-4" />} label="手で追加してほしい曲" count={counts.hand} unit="曲" />
+          <ManageLink href="/hand" icon={<Hand className="size-4" />} label="手動で追加してほしい曲" count={counts.hand} unit="曲" />
           <ManageLink href="/cleanup" icon={<Eraser className="size-4" />} label="整理リスト（手で消してほしい曲）" count={counts.cleanup} unit="曲" />
           <ManageLink href="/review" icon={<ClipboardCheck className="size-4" />} label="要確認" count={counts.review} unit="件" />
           <Link href="/reports" className="hover:bg-accent flex items-center gap-3 rounded-lg px-3 py-2.5 transition-colors">

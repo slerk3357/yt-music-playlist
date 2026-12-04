@@ -6,7 +6,8 @@ import { MAX_VIDEOS } from "./mix.js";
 // 同期が書き出すデータ（data/mix/suggestions.json・review.json・index.json）の形
 export type SugItem = { id: string; title?: string; channel?: string; published_at?: string; reason?: string; in?: string[] };
 export type SugGroup = { name: string; id: string | null; items: SugItem[] };
-export type HandGroup = { name: string; id: string; items: { id: string; title?: string; channel?: string }[] };
+// waiting：書き込み待ち（システムが入れる予定だったが、クォータの都合で入れられなかった曲）
+export type HandGroup = { name: string; id: string; items: { id: string; title?: string; channel?: string; waiting?: boolean }[] };
 export type Suggestions = {
   version: number; generated_at: string | null; groups: SugGroup[]; hand: HandGroup[];
   misc: { id: string; name: string } | null;
@@ -55,14 +56,14 @@ export function suggestionIndex(sug: Suggestions) {
   return m;
 }
 
-/** 手で追加してほしい曲の再生リストID -> {group, items: Map(動画ID -> 曲)} */
+/** 手動で追加してほしい曲の再生リストID -> {group, items: Map(動画ID -> 曲)} */
 export function handIndex(sug: Suggestions) {
   const m = new Map<string, { group: HandGroup; items: Map<string, HandGroup['items'][number]> }>();
   for (const g of sug.hand || []) if (g.id) m.set(g.id, { group: g, items: new Map(g.items.map((it) => [it.id, it])) });
   return m;
 }
 
-/** 手で追加してほしい曲のうち、「管理しない」にしていないもの。 */
+/** 手動で追加してほしい曲のうち、「管理しない」にしていないもの。 */
 export function handPending(g: HandGroup, decisions: Decisions | null) {
   if (!decisions) return g.items;
   return g.items.filter((it) => {
@@ -191,7 +192,7 @@ export function suggestionsView(sug: Suggestions, decisions: Decisions | null) {
   };
 }
 
-/** 手で追加してほしい曲。一時リストは既定で YouTube Music で開く（アプリでまとめて保存できるのは YouTube Music だけ） */
+/** 手動で追加してほしい曲。一時リストは既定で YouTube Music で開く（アプリでまとめて保存できるのは YouTube Music だけ） */
 export function handView(sug: Suggestions, decisions: Decisions | null = null) {
   const groups = sug.hand || [];
   return {
@@ -210,7 +211,7 @@ export function handView(sug: Suggestions, decisions: Decisions | null = null) {
       items: g.items.map((it) => {
         const rec = decisions ? decisions.get(`${g.id}:${it.id}`) : null;
         return {
-          id: it.id, title: it.title || it.id, channel: it.channel || "",
+          id: it.id, title: it.title || it.id, channel: it.channel || "", waiting: !!it.waiting,
           action: rec?.action || "", fixed: isFixed(rec), label: stateLabel(rec),
         };
       }),

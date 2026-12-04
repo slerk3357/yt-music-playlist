@@ -27,7 +27,7 @@ export function SkipNotice({ skip, className }: { skip: SkipStatus; className?: 
           <p>まだ中身を記録していません（次の同期で記録します）。記録されるまで、再生リストの曲は消さないでください。</p>
         )}
         <p>
-          記録済み {skip.recorded} 曲（追加の提案・未仕分け・手で追加の対象から外しています）。
+          記録済み {skip.recorded} 曲（追加の提案・未仕分け・手動で追加の対象から外しています）。
           {skip.playlistUrl && (
             <a href={skip.playlistUrl} className="ml-1 inline-flex items-center gap-1 underline underline-offset-4">
               再生リストを開く <ExternalLink className="size-3" />

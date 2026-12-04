@@ -1,8 +1,10 @@
-// 手で追加してほしい曲（クォータが足りない日に、API で入れる代わりに一時リストで渡す分）。
+// 手動で追加してほしい曲（クォータが足りない日に、API で入れる代わりに一時リストで渡す分と、
+// 書き込み待ち：API で入れる予定だったがクォータの都合で入れられなかった曲）。
 // 保存は YouTube Music アプリで行う（一時リストをまとめて再生リストに保存できるのは YouTube Music アプリだけ）。
 // 入れないと決めた曲は「管理しない」にできる（次の同期で記録し、以後は追加しない）
 import { Ban, ExternalLink, ListMusic, MonitorPlay, Undo2 } from 'lucide-react';
 import { useState } from 'react';
+import { Badge } from '../../src/components/ui/badge';
 import { Button } from '../../src/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../../src/components/ui/card';
 import { PageHeader, asOf } from '../../src/components/page-header';
@@ -44,6 +46,7 @@ function ItemRow({ g, it, canDecide, state, onChange }: {
       <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
         <a href={`https://youtu.be/${encodeURIComponent(it.id)}`} className="hover:underline">{it.title}</a>
         {it.channel ? <span className="text-muted-foreground"> {it.channel}</span> : null}
+        {it.waiting && <Badge variant="secondary" className="ml-1 align-middle">書き込み待ち</Badge>}
       </span>
       {canDecide && (
         <span className="flex items-center gap-2">
@@ -124,8 +127,9 @@ function GroupCard({ g, canDecide }: { g: Group; canDecide: boolean }) {
 export default function Hand({ generatedAt, total, canDecide, skip, groups }: Props) {
   return (
     <>
-      <PageHeader title="手で追加してほしい曲">
+      <PageHeader title="手動で追加してほしい曲">
         {total} 曲{asOf(generatedAt)}。その日の YouTube API の使用量（クォータ）が足りなかったため、システムが入れる代わりに、まとめて保存してほしい曲です。
+        「書き込み待ち」の曲は、システムが入れる予定だったのに入れられなかった曲です。待てば次の同期以降にシステムが入れますが、先に手動で入れてもかまいません。
       </PageHeader>
       <Card className="mb-4">
         <CardContent>
@@ -147,7 +151,7 @@ export default function Hand({ generatedAt, total, canDecide, skip, groups }: Pr
         {groups.length ? (
           groups.map((g) => <GroupCard key={g.n} g={g} canDecide={canDecide} />)
         ) : (
-          <p className="text-muted-foreground">手で追加してほしい曲はありません。</p>
+          <p className="text-muted-foreground">手動で追加してほしい曲はありません。</p>
         )}
       </div>
     </>

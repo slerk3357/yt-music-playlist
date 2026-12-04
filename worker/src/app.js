@@ -98,7 +98,7 @@ export async function suggestionsOpenRoute(c) {
 }
 
 /**
- * GET /hand/<n>?p=0&to=youtube n 番目の再生リストに手で追加してほしい曲（「管理しない」にした曲を除く）を、
+ * GET /hand/<n>?p=0&to=youtube n 番目の再生リストに手動で追加してほしい曲（「管理しない」にした曲を除く）を、
  * 50曲ずつ一時リストで開く。既定は YouTube Music（アプリで一時リストをまとめて再生リストに保存する）
  */
 export async function handOpenRoute(c) {
@@ -107,7 +107,7 @@ export async function handOpenRoute(c) {
   const page = pageOf(q);
   const decisions = await readDecisions(c);
   const ids = g ? handPending(g, decisions).slice(page * MAX_VIDEOS, (page + 1) * MAX_VIDEOS).map((it) => it.id) : [];
-  if (ids.length === 0) return text("手で追加してほしい曲がありません", 404);
+  if (ids.length === 0) return text("手動で追加してほしい曲がありません", 404);
   const temp = await tempList(c, ids);
   const target = tempTarget(q, temp, ids);
   if (wantsJson(q)) return json({ name: g.name, videos: ids, temporary_list: temp?.list ?? null, open_url: target });
@@ -192,7 +192,7 @@ export async function decideRoute(c) {
   const destPl = action === "other" ? (sug.destinations || []).find((d) => d.id === dest && d.id !== target) : null;
   if (action === "other" && !destPl) return json({ error: "追加先の再生リストが正しくありません" }, 400);
   // 今の提案に含まれている曲と提案先だけを受け付ける。「管理しない」（skip）と、それの取り消し（none）は、
-  // 手で追加してほしい曲にも使える。今どこかの再生リストに入っている提案の曲は「管理しない」にできない
+  // 手動で追加してほしい曲にも使える。今どこかの再生リストに入っている提案の曲は「管理しない」にできない
   const sg = sugIndex.get(String(target || ""));
   const hg = handIndex.get(String(target || ""));
   const fromSug = sg?.items.get(String(video || ""));

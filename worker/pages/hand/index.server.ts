@@ -9,4 +9,4 @@ export const loader = defineHandler(async (c) => {
   return handView(ctx.get('data').sug, await readDecisions(ctx));
 });
 
-export const head = defineHead(() => ({ title: '手で追加してほしい曲' }));
+export const head = defineHead(() => ({ title: '手動で追加してほしい曲' }));
