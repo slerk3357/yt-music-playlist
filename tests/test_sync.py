@@ -33,6 +33,13 @@ class FakeYouTube(YouTube):
             raise QuotaExceeded("fake")
         self.used += COST[kind]
 
+    def view_counts(self, ids):
+        out = {}
+        for i in range(0, len(ids), 50):
+            self._spend("list")
+            out.update({v: self.v[v].get("views", 100) for v in ids[i:i + 50] if v in self.v})
+        return out
+
     def my_playlists(self):
         self._spend("list")
         return [{"id": k, "title": p["title"], "description": p.get("description", ""), "count": len(p["items"])}
@@ -498,8 +505,12 @@ def test_mix_index(tmp_path):
     assert all("d3" not in p["videos"] for p in idx["playlists"])
     top = idx["top_favorites"][0]
     assert top["name"] == "アリス" and top["playlists"] == ["PLalice", "PLaliceOther"]
-    # 「一時リストを作る」画面で検索するための曲名とチャンネル名（ミックスに使う曲だけ）
-    assert idx["videos"]["a1"] == {"t": "『オリジナル曲』アリス MV", "c": A}
+    # 「再生リスト」画面で検索・並べ替えるための曲名・チャンネル名・公開日・再生回数（ミックスに使う曲だけ）
+    assert idx["videos"]["a1"] == {"t": "『オリジナル曲』アリス MV", "c": A, "d": "2026-01-01", "n": 100}
+    # 再生リストに入れた日（videos と同じ順）
+    assert len(by_name["アリスチャンネル"]["added"]) == 2 and all(len(d) == 10 for d in by_name["アリスチャンネル"]["added"])
+    views = load_yaml(tmp_path / "data/views.yaml")["videos"]
+    assert views["a1"] == {"v": 100, "at": "2026-02-10"}
     assert "d3" not in idx["videos"]
     assert set(idx["videos"]) == {v for p in idx["playlists"] for v in p["videos"]}
 

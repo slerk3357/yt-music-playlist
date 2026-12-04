@@ -463,6 +463,7 @@ test("曲の一覧（/api/catalog）：管理している曲を重複なく、�
   assert.deepEqual(x.p, [0, 1]);                                          // 2つの再生リストに入っている
   assert.equal(c.channels[x.c], "A");
   assert.equal(c.videos.find((v) => v.id === "s1").t, "s1");             // 曲名がなければ動画ID
+  assert.deepEqual(x.a, ["", ""]);                                         // 入れた日が分からない（前の版のデータ）
   // ログインしていなければ読めない
   assert.equal((await createHandler(index).fetch(new Request("https://mix.example/api/catalog"), ENV, {})).status, 403);
 });
@@ -763,4 +764,37 @@ test("要確認：管理しない曲の食い違い（両方に入っている�
   assert.equal((await res.json()).label, "確認済みにする（次回の同期で反映）");
   const v2 = await props(w, "/review", env);
   assert.equal(v2.sections.find((s) => s.kind === "skip").items[1].action, "ok");
+});
+
+
+test("再生リスト：追加日・公開日・再生回数で並べ替える（分からない曲は最後）", async () => {
+  const { sortHits, addedOf } = await import("../src/builder.ts");
+  const catalog = {
+    generatedAt: null, playlists: [{ name: "P0", kind: "misc", count: 3 }, { name: "P1", kind: "misc", count: 2 }], channels: ["A"],
+    videos: [
+      { id: "v0", t: "0", c: 0, p: [0], a: ["2026-01-05"], d: "2025-01-01", n: 500 },
+      { id: "v1", t: "1", c: 0, p: [0, 1], a: ["2026-01-10", "2026-01-01"], d: "2026-01-01", n: 9000 },
+      { id: "v2", t: "2", c: 0, p: [0, 1], a: ["", "2026-01-20"] },
+    ],
+  };
+  const all = [0, 1, 2];
+  assert.deepEqual(sortHits(catalog, all, "relevance"), [0, 1, 2]);
+  assert.deepEqual(sortHits(catalog, all, "added-desc"), [2, 0, 1]);          // 最初に入れた日：v2 01-20・v0 01-05・v1 01-01
+  assert.equal(addedOf(catalog.videos[1], null), "2026-01-01");
+  assert.deepEqual(sortHits(catalog, all, "added-asc"), [1, 0, 2]);
+  assert.deepEqual(sortHits(catalog, all, "added-desc", 0), [1, 0, 2]);       // P0 に入れた日（v2 は分からないので最後）
+  assert.deepEqual(sortHits(catalog, all, "published-desc"), [1, 0, 2]);
+  assert.deepEqual(sortHits(catalog, all, "published-asc"), [0, 1, 2]);
+  assert.deepEqual(sortHits(catalog, all, "views-desc"), [1, 0, 2]);
+  assert.deepEqual(sortHits(catalog, all, "views-asc"), [0, 1, 2]);
+});
+
+test("曲の一覧：公開日・再生回数・再生リストに入れた日を渡す", async () => {
+  setupWorld();
+  const index = { generated_at: null, top_favorites: [],
+    playlists: [{ id: "PL1", name: "P", kind: "misc", videos: ["a", "b"], added: ["2026-01-02", "2026-01-03"] }],
+    videos: { a: { t: "A", c: "X", d: "2025-05-05", n: 1230 }, b: { t: "B", c: "X" } } };
+  const c = await (await createHandler(index).fetch(new Request("https://mix.example/api/catalog"), ENV, CTX)).json();
+  assert.deepEqual(c.videos.map((v) => [v.id, v.a, v.d ?? null, v.n ?? null]),
+    [["a", ["2026-01-02"], "2025-05-05", 1230], ["b", ["2026-01-03"], null, null]]);
 });

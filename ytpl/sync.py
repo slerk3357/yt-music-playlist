@@ -17,6 +17,7 @@ from pathlib import Path
 from . import rules
 from .api import COST, ApiError, QuotaExceeded, YouTube, uploads_playlist_id
 from .skipped import Skipped
+from .views import Views
 from .decisions import Decisions, Remote, RemoteError
 from .store import EXTERNAL, Catalog, Config, Ledger, _plain, dump_yaml, load_yaml
 
@@ -492,6 +493,7 @@ def run(config_path="config.yaml", data_dir="data", report_dir="reports",
     destinations: list[dict] = []       # 「別の再生リストに追加」で選べる追加先 [{"id", "name"}]
     cleanup_groups: list[dict] = []     # 整理リスト：手で消してほしい曲 [{"name", "id", "items": [...]}]
     skipped = Skipped(data / "skipped.yaml")   # 管理しない曲の記録
+    views = Views(data / "views.yaml")         # 再生回数（「再生リスト」画面の人気順）
     skip_checked = False                       # 今回「管理しない曲」の中身を読めたか
     skip_conflicts: list[dict] = []            # 「管理しない曲」と管理している再生リストの両方に入っている曲（要確認）
     pids: dict[str, str | None] = {}       # 再生リストの key -> ID（途中で終わった場合も finish で使う）
@@ -515,7 +517,9 @@ def run(config_path="config.yaml", data_dir="data", report_dir="reports",
             cfg.save()
             if not create_only:
                 from . import mix_index
-                mix_index.write(data / "mix" / "index.json", mix_index.build(cfg, ledger, now.isoformat(timespec="seconds")))
+                mix_index.write(data / "mix" / "index.json",
+                                mix_index.build(cfg, ledger, now.isoformat(timespec="seconds"), views, catalog))
+                views.save()
             dump_yaml(state_path, state)
             skipped.save()
             # レポートは実行ごとに日時の名前で残す（reports/2026/12/2026-12-04T0417-sync.md）
@@ -1109,6 +1113,28 @@ def run(config_path="config.yaml", data_dir="data", report_dir="reports",
                 remote.ack(payload)
             except RemoteError as e:
                 rep.add("警告", f"反映結果を Worker に送れませんでした（次回また送ります）: {e}")
+
+    # 11. 再生回数（Worker の「再生リスト」画面の人気順）。管理している曲を7日に1回ずつ読み直す。
+    #     任意の読み取りなので、書き込み用の予約枠は残し、クォータ切れの日は読まない
+    if not quota_hit and not create_only:
+        from . import mix_index
+        mixed = {v for p in mix_index.build(cfg, ledger, "")["playlists"] for v in p["videos"]}
+        stale = views.stale(mixed, today)
+        n = 0
+        try:
+            for i in range(0, len(stale), 50):
+                if not optional_ok(1):
+                    break
+                chunk = stale[i:i + 50]
+                got = yt.view_counts(chunk)
+                for vid in chunk:
+                    if vid in got:
+                        views.set(vid, got[vid], today)
+                    n += 1
+        except QuotaExceeded:
+            quota_hit = True
+        if n < len(stale):
+            rep.add("お知らせ", f"再生回数を読み直したのは {n} / {len(stale)} 曲です（残りは次回以降）")
 
     return finish("通常", len(idx.r))
 

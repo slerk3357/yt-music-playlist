@@ -19,7 +19,7 @@ export function buildData(index, suggestions, review, reports = []) {
   const sug = { ...EMPTY_SUGGESTIONS, ...(suggestions || {}) };
   return {
     index, sug, review: { ...EMPTY_REVIEW, ...(review || {}) }, sugIndex: suggestionIndex(sug), handIndex: handIndex(sug),
-    // 「一時リストを作る」用（組み込みデータから一度だけ作る）
+    // 「再生リスト」用（組み込みデータから一度だけ作る）
     catalog: catalogView(index), managed: managedIds(index),
     reports: reports || [],
   };
@@ -163,7 +163,7 @@ export async function makeRoute(c) {
   return redirect(target);
 }
 
-/** GET /api/catalog 「一時リストを作る」画面で検索する、管理している曲の一覧 */
+/** GET /api/catalog 「再生リスト」画面で検索する、管理している曲の一覧 */
 export function catalogRoute(c) {
   const { catalog } = c.get("data");
   // 中身はデプロイごとに決まるので、ブラウザに少しの間覚えさせる（ログインした人だけのデータなので private）

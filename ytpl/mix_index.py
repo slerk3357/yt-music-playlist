@@ -3,7 +3,9 @@
 Cloudflare Worker（worker/）がこのファイルを非公開リポジトリから読み、ミックスを作る。
 対象は config.yaml で管理している再生リストのうち、「未仕分け」と ignore_playlists を除いたもの。
 動画は台帳で present（入っていて、削除・非公開でない）のものだけ。
-videos には、Worker の「一時リストを作る」画面で検索するための曲名とチャンネル名を入れる（動画ID → {t, c}）。
+videos には、Worker の「再生リスト」画面で検索・並べ替えるための情報を入れる
+（動画ID → {t: 曲名, c: チャンネル名, d: 公開日, n: 再生回数}）。
+playlists[].added は、videos と同じ順の「再生リストに入れた日」（YYYY-MM-DD。分からなければ台帳に載った日）。
 """
 from __future__ import annotations
 
@@ -17,7 +19,7 @@ KIND = {"unsorted": "unsorted", "misc": "misc", "rejected": "rejected", "skip": 
         "song": "song"}
 
 
-def build(cfg: Config, ledger: Ledger, generated_at: str) -> dict:
+def build(cfg: Config, ledger: Ledger, generated_at: str, views=None, catalog=None) -> dict:
     ignored = rules.ignored_playlist_ids(cfg)
     fixed = rules.fixed_playlists(cfg)
     excluded = {fixed["unsorted"].id, fixed["rejected"].id, fixed["skip"].id} - {None}   # 未仕分け・提案を却下・管理しない曲はミックスに使わない
@@ -37,9 +39,16 @@ def build(cfg: Config, ledger: Ledger, generated_at: str) -> dict:
                 v["t"] = e["title"]
             if e.get("channel_title") and "c" not in v:
                 v["c"] = e["channel_title"]
+            pub = e.get("published_at") or ((catalog.get(e["video_id"]) or {}).get("published_at") if catalog else None)
+            if pub and "d" not in v:
+                v["d"] = pub[:10]
+            n = views.get(e["video_id"]) if views else None
+            if n is not None:
+                v["n"] = n
         playlists.append({"id": pid, "name": doc.get("title") or pl.name,
                           "kind": KIND.get(pl.key.split(":")[0], "other"),
-                          "videos": [e["video_id"] for e in items]})
+                          "videos": [e["video_id"] for e in items],
+                          "added": [(e.get("added_at") or e.get("first_seen") or "")[:10] for e in items]})
         included.add(pid)
 
     # 特にお気に入りのチャンネルごとのまとまり：○○チャンネル＋その他○○＋特別再生リスト

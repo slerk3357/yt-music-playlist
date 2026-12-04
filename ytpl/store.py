@@ -338,6 +338,9 @@ class Ledger:
                     e["channel_title"] = it.get("channel_title")
             e["item_id"] = it["item_id"]
             e["position"] = it.get("position")
+            for k in ("added_at", "published_at"):   # 再生リストに入れた日時・動画の公開日時（並べ替えに使う）
+                if it.get(k):
+                    e[k] = it[k]
             if unavailable:
                 if e.get("status") != "unavailable":
                     e["unavailable_since"] = today

@@ -27,17 +27,23 @@ export type ReviewItem = {
 export type Review = { version: number; generated_at: string | null; items: ReviewItem[]; entries?: { tier: string; name: string }[] };
 export type MixIndex = {
   generated_at?: string | null;
-  playlists?: { id: string; name: string; kind?: string; videos?: string[] }[];
+  // added は videos と同じ順の、再生リストに入れた日（YYYY-MM-DD）
+  playlists?: { id: string; name: string; kind?: string; videos?: string[]; added?: string[] }[];
   top_favorites?: { name: string; playlists: string[] }[];
-  videos?: Record<string, { t?: string; c?: string }>;
+  // t 曲名・c チャンネル名・d 公開日（YYYY-MM-DD）・n 再生回数（上から3桁に丸めたもの）
+  videos?: Record<string, { t?: string; c?: string; d?: string; n?: number }>;
 };
 
-/** 「一時リストを作る」画面で検索する曲の一覧（GET /api/catalog）。p は playlists の番号、c は channels の番号 */
+/**
+ * 「再生リスト」画面で検索・並べ替える曲の一覧（GET /api/catalog）。p は playlists の番号、c は channels の番号、
+ * a は p と同じ順の、その再生リストに入れた日（YYYY-MM-DD。分からなければ ""）、d は公開日、n は再生回数（分からなければなし）
+ */
+export type CatalogVideo = { id: string; t: string; c: number; p: number[]; a: string[]; d?: string; n?: number };
 export type Catalog = {
   generatedAt: string | null;
   playlists: { name: string; kind: string; count: number }[];
   channels: string[];
-  videos: { id: string; t: string; c: number; p: number[] }[];
+  videos: CatalogVideo[];
 };
 export type DecisionRecord = {
   target: string; video: string; action: string; applied_at?: string | null; dest?: string | null; [k: string]: unknown;
@@ -280,9 +286,9 @@ export function catalogView(index: MixIndex): Catalog {
   const meta = index.videos || {};
   const chIndex = new Map<string, number>();
   const channels: string[] = [];
-  const byId = new Map<string, { id: string; t: string; c: number; p: number[] }>();
+  const byId = new Map<string, CatalogVideo>();
   playlists.forEach((pl, n) => {
-    for (const id of pl.videos || []) {
+    (pl.videos || []).forEach((id, k) => {
       let v = byId.get(id);
       if (!v) {
         const ch = meta[id]?.c || "";
@@ -290,11 +296,14 @@ export function catalogView(index: MixIndex): Catalog {
           chIndex.set(ch, channels.length);
           channels.push(ch);
         }
-        v = { id, t: meta[id]?.t || id, c: chIndex.get(ch)!, p: [] };
+        v = { id, t: meta[id]?.t || id, c: chIndex.get(ch)!, p: [], a: [] };
+        if (meta[id]?.d) v.d = meta[id]!.d;
+        if (typeof meta[id]?.n === "number") v.n = meta[id]!.n;
         byId.set(id, v);
       }
       v.p.push(n);
-    }
+      v.a.push(pl.added?.[k] || "");
+    });
   });
   return {
     generatedAt: index.generated_at || null,

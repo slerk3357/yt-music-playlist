@@ -170,6 +170,8 @@ class YouTube:
                     "channel_title": sn.get("videoOwnerChannelTitle"),
                     "position": sn.get("position"),
                     "privacy": it.get("status", {}).get("privacyStatus"),
+                    "added_at": sn.get("publishedAt"),                                   # 再生リストに入れた日時
+                    "published_at": it["contentDetails"].get("videoPublishedAt"),        # 動画の公開日時
                 })
             yield page
             token = r.get("nextPageToken")
@@ -202,6 +204,17 @@ class YouTube:
                     **({"scheduled_start": it.get("liveStreamingDetails", {}).get("scheduledStartTime")}
                        if live == "upcoming" and it.get("liveStreamingDetails", {}).get("scheduledStartTime") else {}),
                 })
+        return out
+
+    def view_counts(self, ids: list[str]) -> dict[str, int]:
+        """再生回数（statistics.viewCount）。50曲ごとに1ユニット。非公開などで回数がない動画は含めない。"""
+        out = {}
+        for i in range(0, len(ids), 50):
+            r = self._exec(self.s.videos().list(part="statistics", id=",".join(ids[i:i + 50])), "list")
+            for it in r.get("items", []):
+                n = (it.get("statistics") or {}).get("viewCount")
+                if n is not None:
+                    out[it["id"]] = int(n)
         return out
 
     def uploads_id(self, channel_id: str) -> str | None:

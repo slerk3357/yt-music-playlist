@@ -1,5 +1,5 @@
-// 一時リストを作る：管理している曲から検索して選び（50曲まで）、YouTube / YouTube Music の一時リストを開く
-import { ArrowDown, ArrowUp, Check, Copy, ListMusic, Loader2, MonitorPlay, Plus, Search, Shuffle, Trash2, X } from 'lucide-react';
+// 再生リスト：管理している曲を検索・並べ替えて選び（50曲まで）、YouTube / YouTube Music の一時リストとして開く
+import { ArrowDown, ArrowDownUp, ArrowUp, Check, Copy, ListMusic, Loader2, MonitorPlay, Plus, Search, Shuffle, Trash2, X } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { Alert, AlertDescription } from '../src/components/ui/alert';
 import { Badge } from '../src/components/ui/badge';
@@ -9,7 +9,7 @@ import { Input } from '../src/components/ui/input';
 import { NativeSelect } from '../src/components/ui/native-select';
 import { PageHeader, asOf } from '../src/components/page-header';
 import { useAndroid, withApp } from '../src/components/app-link';
-import { MAX_SELECTED, addAll, buildHaystack, search, shuffle } from '../src/builder.ts';
+import { MAX_SELECTED, SORTS, addAll, addedOf, buildHaystack, search, shuffle, sortHits, type SortKey } from '../src/builder.ts';
 import type { Catalog } from '../src/views.ts';
 
 const PAGE = 100; // 一度に表示する検索結果の数
@@ -55,6 +55,7 @@ export default function Builder() {
   const [q, setQ] = useState('');
   const [playlist, setPlaylist] = useState<number | null>(null);
   const [channel, setChannel] = useState<number | null>(null);
+  const [sort, setSort] = useState<SortKey>('relevance');
   const [shown, setShown] = useState(PAGE);
   const [selected, setSelected] = useState<string[]>([]);
   const [notice, setNotice] = useState('');
@@ -82,10 +83,10 @@ export default function Builder() {
 
   const haystack = useMemo(() => (catalog ? buildHaystack(catalog) : []), [catalog]);
   const hits = useMemo(
-    () => (catalog ? search(catalog, { q, playlist, channel }, haystack) : []),
-    [catalog, haystack, q, playlist, channel],
+    () => (catalog ? sortHits(catalog, search(catalog, { q, playlist, channel }, haystack), sort, playlist) : []),
+    [catalog, haystack, q, playlist, channel, sort],
   );
-  useEffect(() => setShown(PAGE), [q, playlist, channel]);
+  useEffect(() => setShown(PAGE), [q, playlist, channel, sort]);
 
   const byId = useMemo(() => new Map((catalog?.videos || []).map((v) => [v.id, v])), [catalog]);
   const chosen = new Set(selected);
@@ -134,8 +135,8 @@ export default function Builder() {
 
   return (
     <div className="pb-40">
-      <PageHeader title="一時リストを作る">
-        管理している曲から選んで（{MAX_SELECTED} 曲まで・選んだ順）、YouTube か YouTube Music の一時リストとして開きます。
+      <PageHeader title="再生リスト">
+        管理している曲を検索・並べ替えて選び（{MAX_SELECTED} 曲まで・選んだ順）、YouTube か YouTube Music の一時リストとして開きます。
         {catalog ? `全 ${catalog.videos.length} 曲${asOf(catalog.generatedAt)}。` : ''}
       </PageHeader>
 
@@ -170,6 +171,16 @@ export default function Builder() {
               ))}
             </NativeSelect>
           </div>
+          <label className="flex items-center gap-2">
+            <ArrowDownUp className="text-muted-foreground size-4 shrink-0" aria-hidden />
+            <NativeSelect value={sort} onChange={(e) => setSort(e.target.value as SortKey)} aria-label="並べ替え">
+              {SORTS.map((s) => (
+                <option key={s.key} value={s.key}>
+                  {s.label}
+                </option>
+              ))}
+            </NativeSelect>
+          </label>
           <div className="flex flex-wrap items-center gap-2 pt-1">
             <span className="text-muted-foreground text-sm">{catalog ? `${hits.length} 曲が一致` : '読み込み中…'}</span>
             <span className="flex-1" />
@@ -212,6 +223,13 @@ export default function Builder() {
                     <span className="line-clamp-2 text-sm font-medium">{v.t}</span>
                     <span className="text-muted-foreground block truncate text-xs">
                       {catalog!.channels[v.c]}・{v.p.map((p) => catalog!.playlists[p].name).join('、')}
+                    </span>
+                    <span className="text-muted-foreground block text-xs">
+                      {[
+                        addedOf(v, playlist) && `追加 ${addedOf(v, playlist)}`,
+                        v.d && `公開 ${v.d}`,
+                        typeof v.n === 'number' && `${v.n.toLocaleString('ja-JP')} 回再生`,
+                      ].filter(Boolean).join('・')}
                     </span>
                   </span>
                   <span

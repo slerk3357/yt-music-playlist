@@ -96,7 +96,7 @@ export default function Menu({ generatedAt, playlists, videos, tops, counts, ski
           <span className="bg-secondary text-secondary-foreground flex size-9 items-center justify-center rounded-md">
             <ListChecks className="size-5" />
           </span>
-          <span className="flex-1 font-medium">一時リストを作る</span>
+          <span className="flex-1 font-medium">再生リスト（曲を選んで一時リストを作る）</span>
           <span className="text-muted-foreground text-xs">曲を検索して選ぶ</span>
         </Link>
       </section>

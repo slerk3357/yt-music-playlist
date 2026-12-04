@@ -1,5 +1,5 @@
-// 「一時リストを作る」画面の検索（React に依存しない部分。テストでも使う）
-import type { Catalog } from './views.ts';
+// 「再生リスト」画面の検索と並べ替え（React に依存しない部分。テストでも使う）
+import type { Catalog, CatalogVideo } from './views.ts';
 
 export const MAX_SELECTED = 50; // watch_videos に渡せる上限
 
@@ -22,6 +22,47 @@ export function search(catalog: Catalog, f: Filter, haystack: string[] = buildHa
     out.push(i);
   });
   return out;
+}
+
+/**
+ * 並べ替え。relevance は元の順（再生リストの並び）。added は再生リストに入れた日（再生リストで絞り込んでいれば
+ * その再生リストに入れた日、していなければ最初に入れた日）、published は公開日、views は再生回数。
+ * どの並びでも、値が分からない曲は最後に回す。同じ値の曲は元の順。
+ */
+export type SortKey = 'relevance' | 'added-desc' | 'added-asc' | 'published-desc' | 'published-asc' | 'views-desc' | 'views-asc';
+export const SORTS: { key: SortKey; label: string }[] = [
+  { key: 'relevance', label: '並べ替えなし（再生リストの順）' },
+  { key: 'added-desc', label: '追加日が新しい順' },
+  { key: 'added-asc', label: '追加日が古い順' },
+  { key: 'published-desc', label: '公開日が新しい順' },
+  { key: 'published-asc', label: '公開日が古い順' },
+  { key: 'views-desc', label: '人気順（再生回数が多い順）' },
+  { key: 'views-asc', label: '人気が低い順（再生回数が少ない順）' },
+];
+
+/** 再生リストに入れた日。playlist を指定すればその再生リスト、しなければ最初に入れた日。 */
+export function addedOf(v: CatalogVideo, playlist: number | null): string {
+  if (playlist !== null) return v.a[v.p.indexOf(playlist)] || '';
+  return v.a.filter(Boolean).sort()[0] || '';
+}
+
+export function sortHits(catalog: Catalog, hits: number[], sort: SortKey, playlist: number | null = null): number[] {
+  if (sort === 'relevance') return hits;
+  const [field, dir] = sort.split('-') as ['added' | 'published' | 'views', 'asc' | 'desc'];
+  const key = (i: number): string | number | null => {
+    const v = catalog.videos[i];
+    if (field === 'views') return typeof v.n === 'number' ? v.n : null;
+    const s = field === 'added' ? addedOf(v, playlist) : v.d || '';
+    return s || null;
+  };
+  const keyed = hits.map((i, order) => ({ i, order, k: key(i) }));
+  keyed.sort((x, y) => {
+    if (x.k === null || y.k === null) return x.k === y.k ? x.order - y.order : x.k === null ? 1 : -1;
+    if (x.k === y.k) return x.order - y.order;
+    const c = x.k < y.k ? -1 : 1;
+    return dir === 'asc' ? c : -c;
+  });
+  return keyed.map((x) => x.i);
 }
 
 /** 各曲の検索対象（曲名＋チャンネル名＋再生リスト名を正規化したもの） */
