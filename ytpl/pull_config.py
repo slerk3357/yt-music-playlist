@@ -152,12 +152,13 @@ def add_review_links(cfg: Config, docs: dict) -> list[dict]:
     return done
 
 
-def add_unknown_to_ignore(cfg: Config, playlists: list[dict], today: str | None = None) -> list[dict]:
+def add_unknown_to_ignore(cfg: Config, playlists: list[dict], today: str | None = None, skip=()) -> list[dict]:
     """config.yaml のどこにも載っていない再生リストを、ignore_playlists に「# 要確認」付きで追加する。
 
     追加した再生リストを返す（保存はしない）。毎日の実行と pull_config の両方から使う。
+    skip は追加しない再生リストID（昇格を却下した曲の再生リスト。人が YouTube で削除するのを待っている）。
     """
-    known = referenced_playlist_ids(cfg)
+    known = referenced_playlist_ids(cfg) | set(skip)
     new = sorted((p for p in playlists if p["id"] not in known), key=lambda p: p["title"])
     if not new:
         return []
@@ -174,6 +175,36 @@ def add_unknown_to_ignore(cfg: Config, playlists: list[dict], today: str | None 
     cfg.raw = _plain_tree(cfg.doc)
     cfg.dirty = True
     return new
+
+
+def reject_promotion(cfg: Config, name: str, dry_run: bool = False) -> dict | None:
+    """昇格を却下する：songs から昇格した曲（promoted_at のあるもの）を外し、promotion.ignore に曲名を足す。
+    外した曲の {name, playlist: {id, name}} を返す（見つからなければ None。そのときも ignore には足す）。
+    作った再生リストは消さない（このシステムは再生リストを消さない）。"""
+    from .store import _plain_tree
+    songs = cfg.doc.get("songs") or []
+    found = None
+    for i, s in enumerate(songs):
+        if isinstance(s, dict) and str(s.get("name")) == name and s.get("promoted_at"):
+            found = {"name": name, "playlist": dict(s.get("playlist") or {})}
+            if not dry_run:
+                del songs[i]
+            break
+    if dry_run:
+        return found
+    promo = cfg.doc.get("promotion")
+    if promo is None:
+        promo = CommentedMap()
+        cfg.doc["promotion"] = promo
+    ign = promo.get("ignore")
+    if not isinstance(ign, CommentedSeq):
+        ign = CommentedSeq(list(ign or []))
+        promo["ignore"] = ign
+    if name not in [str(x) for x in ign]:
+        ign.append(dq(name))
+    cfg.raw = _plain_tree(cfg.doc)
+    cfg.dirty = True
+    return found
 
 
 def add_ignored_channels(cfg: Config, found: list[dict], today: str) -> list[dict]:

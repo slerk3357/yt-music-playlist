@@ -1,6 +1,6 @@
 // 画面（pages/ の React コンポーネント）に渡すデータを作る。ページの loader（*.server.ts）から使う。
 // React に依存しない普通の関数なので、node --test でそのまま確かめられる。
-import { ADD_ACTIONS, CHANNEL_TARGET, SKIP_REVIEW_TARGET, isFixed, stateLabel } from "./decisions.js";
+import { ADD_ACTIONS, CHANNEL_TARGET, PROMOTION_TARGET, SKIP_REVIEW_TARGET, isFixed, stateLabel } from "./decisions.js";
 import { MAX_VIDEOS } from "./mix.js";
 
 // 同期が書き出すデータ（data/mix/suggestions.json・review.json・index.json）の形
@@ -17,6 +17,12 @@ export type Suggestions = {
   cleanup?: { name: string; id: string; items: { id: string; title?: string; channel?: string; reason?: string }[] }[];
   // 「管理しない曲」の再生リストと、その中身を記録した日時（checked_at。この時点までに入っていた曲は空にしてよい）
   skip?: SkipInfo | null;
+  // 昇格した曲（新しい順）。examples はその再生リストの曲（入っている曲と、入れる予定の曲）の一部
+  promotions?: Promotion[];
+};
+export type Promotion = {
+  name: string; promoted_at: string; versions?: number | null; playlist_id?: string | null; playlist_name?: string;
+  count?: number; examples?: { id: string; title?: string; channel?: string | null }[];
 };
 export type SkipInfo = { id: string | null; name: string; checked_at: string | null; checked_count?: number; recorded?: number };
 export type ReviewItem = {
@@ -146,8 +152,32 @@ export function menuView({ index, sug, review }: { index: MixIndex; sug: Suggest
     })),
     counts: {
       suggestions: count(sug.groups), hand: count(sug.hand), review: (review.items || []).length, cleanup: count(sug.cleanup),
+      promotions: (sug.promotions || []).length,
     },
     skip: skipView(sug),
+  };
+}
+
+/** 昇格した曲。誤った昇格（アーティスト名など）は却下できる。decisions は decisionMap（D1 が使えなければ null） */
+export function promotionsView(sug: Suggestions, decisions: Decisions | null) {
+  return {
+    generatedAt: sug.generated_at || null,
+    canDecide: !!decisions,
+    items: (sug.promotions || []).map((p) => {
+      const rec = decisions ? decisions.get(`${PROMOTION_TARGET}:${p.name}`) : null;
+      return {
+        name: p.name,
+        promotedAt: String(p.promoted_at || ""),
+        versions: Number(p.versions || 0),
+        playlistUrl: p.playlist_id ? `https://www.youtube.com/playlist?list=${encodeURIComponent(p.playlist_id)}` : null,
+        playlistName: p.playlist_name || p.name,
+        count: Number(p.count || 0),
+        examples: (p.examples || []).map((e) => ({ id: e.id, title: e.title || e.id, channel: e.channel || "" })),
+        action: rec?.action || "",
+        applied: !!rec?.applied_at,
+        label: stateLabel(rec),
+      };
+    }),
   };
 }
 
@@ -239,6 +269,12 @@ export const REVIEW_KINDS = {
     about: "YouTube にあったものの、config.yaml のどこにも書かれていなかった再生リストです。自動で ignore_playlists（管理外）に入れてあります。",
     todo: "管理したいなら、config.yaml の正しい場所（3分類の playlist・specials・songs など）に移します。"
       + "管理外のままでよければ、ignore_playlists のその行の「# 要確認…」のコメントを消します。",
+    link: (id: string) => `https://www.youtube.com/playlist?list=${encodeURIComponent(id)}`,
+  },
+  promotion: {
+    title: "昇格を却下した曲の再生リスト（YouTube で削除してください）",
+    about: "昇格を却下したため、この再生リストはもう管理していません。このシステムは再生リストを消さないので、そのまま残っています。",
+    todo: "YouTube で再生リストを削除してください（入っている曲は、ほかの再生リストにも入っています）。削除すると、次の同期でこの一覧から消えます。",
     link: (id: string) => `https://www.youtube.com/playlist?list=${encodeURIComponent(id)}`,
   },
   skip: {

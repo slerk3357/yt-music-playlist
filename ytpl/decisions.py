@@ -33,6 +33,8 @@ ADD_ACTIONS = ("add", "misc", "other")
 # skip：「管理しない」。どの再生リストにも入れず、data/skipped.yaml に記録する（すべての提案・追加の対象から外す）
 # 要確認のチャンネルへの指示の記録（提案の決定と同じ表に、target をこの値にして入れる。video はチャンネルID）
 CHANNEL_TARGET = "channel:review"
+# 昇格の却下（Worker の「昇格」画面）。video = 昇格した曲の名前（songs の name）、action reject
+PROMOTION_TARGET = "promotion:review"
 # 要確認の「管理しない曲」（管理している再生リストにも入っていたため記録から外した曲）を確認済みにする。video = 動画ID、action ok
 SKIP_REVIEW_TARGET = "skip:review"
 
@@ -166,6 +168,11 @@ class Decisions:
         """まだ反映していない、要確認のチャンネルへの指示（target が channel:review。watch：監視対象にする / keep：確認済み）。"""
         return [r for r in self.records.values()
                 if r.get("target") == CHANNEL_TARGET and r.get("action") in ("watch", "keep") and not r.get("applied_at")]
+
+    def pending_promotion_rejects(self) -> list[dict]:
+        """まだ反映していない、昇格の却下。"""
+        return [r for r in self.records.values()
+                if r.get("target") == PROMOTION_TARGET and r.get("action") == "reject" and not r.get("applied_at")]
 
     def pending_skip_reviews(self) -> list[dict]:
         """まだ反映していない、要確認の「管理しない曲」の確認済み（target が skip:review、action ok）。"""

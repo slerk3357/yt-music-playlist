@@ -1269,3 +1269,38 @@ def test_promotion_counts_pending_adds(tmp_path):
     led.save()
     text = run(yt=yt, now=day(1, 11), remote=None, **kw(tmp_path))
     assert "お気に入りの曲に昇格" in text and "夜の曲（2 曲）" in text
+
+
+def test_reject_promotion_from_worker(tmp_path):
+    """昇格を画面で却下：songs から外し promotion.ignore に足す。作った再生リストは消さず、削除されるまで要確認に出す。"""
+    import json
+    yt = setup(tmp_path)
+    yt.pl["PLmisc"]["items"] = ["c2"]
+    run(yt=yt, now=day(1, 10), remote=None, **kw(tmp_path))
+    yt.pl["PLbob"]["items"].append("b1")
+    run(yt=yt, now=day(1, 11), remote=None, **kw(tmp_path))
+    promos = json.loads((tmp_path / "data/mix/suggestions.json").read_text(encoding="utf-8"))["promotions"]
+    assert [p["name"] for p in promos] == ["夜の曲"]
+    pid = promos[0]["playlist_id"]
+    assert pid and yt.pl[pid]["title"] == "夜の曲" and promos[0]["count"] >= 1 and promos[0]["examples"]
+    remote = FakeRemote([D_("promotion:review", "夜の曲", "reject")])
+    text = run(yt=yt, now=day(1, 12), remote=remote, **kw(tmp_path))
+    assert "昇格を却下" in text and "YouTube で削除してください" in text
+    assert {r["video"]: r["result"] for r in remote.acks[-1]} == {"夜の曲": "applied"}
+    cfg = Config(tmp_path / "config.yaml")
+    assert not any(s["name"] == "夜の曲" for s in cfg.songs())
+    assert "夜の曲" in cfg.raw["promotion"]["ignore"]
+    assert yt.pl[pid]["title"] == "夜の曲"                          # 再生リストは消さない
+    assert not json.loads((tmp_path / "data/mix/suggestions.json").read_text(encoding="utf-8"))["promotions"]
+    review = json.loads((tmp_path / "data/mix/review.json").read_text(encoding="utf-8"))
+    assert [(it["kind"], it["id"]) for it in review["items"] if it["kind"] == "promotion"] == [("promotion", pid)]
+    # 次の日も昇格しない。削除を待っている再生リストは「管理外」として ignore_playlists に入れない
+    text = run(yt=yt, now=day(1, 13), remote=None, **kw(tmp_path))
+    assert "お気に入りの曲に昇格" not in text
+    assert pid not in {p.get("id") for p in Config(tmp_path / "config.yaml").raw.get("ignore_playlists") or []}
+    # YouTube で削除したら、要確認から消える
+    del yt.pl[pid]
+    text = run(yt=yt, now=day(1, 14), remote=None, **kw(tmp_path))
+    assert "昇格を却下した曲の再生リストの削除を確認" in text
+    review = json.loads((tmp_path / "data/mix/review.json").read_text(encoding="utf-8"))
+    assert not [it for it in review["items"] if it["kind"] == "promotion"]

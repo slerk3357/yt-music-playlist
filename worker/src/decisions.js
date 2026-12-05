@@ -45,12 +45,15 @@ export const CHANNEL_TARGET = "channel:review";
 export const CHANNEL_ACTIONS = ["watch", "keep", "none"];
 // 要確認の「管理しない曲」（管理している再生リストにも入っていたため記録から外した曲）を確認済みにする。video = 動画ID
 export const SKIP_REVIEW_TARGET = "skip:review";
+// 昇格の却下（「昇格」の画面）。video = 昇格した曲の名前（config.yaml の songs の name）
+export const PROMOTION_TARGET = "promotion:review";
 export const TIERS = ["top_favorites", "favorites", "occasional"];
 const CHANNEL_RE = /^UC[0-9A-Za-z_-]{22}$/;
 
 export function validIds(target, video) {
   if (target === CHANNEL_TARGET) return CHANNEL_RE.test(String(video || ""));
   if (target === SKIP_REVIEW_TARGET) return /^[0-9A-Za-z_-]{11}$/.test(String(video || ""));
+  if (target === PROMOTION_TARGET) return typeof video === "string" && video.trim() !== "" && video.length <= 200;
   return ID_RE.test(String(target || "")) && /^[0-9A-Za-z_-]{11}$/.test(String(video || ""));
 }
 
@@ -127,6 +130,23 @@ export class DecisionLog {
     return { ok: true, record: rec };
   }
 
+  /** 昇格を却下する（action reject）・取り消す（none）。反映済みの却下は戻せない。info は {playlist, by}。 */
+  async decidePromotion(name, action, info = {}) {
+    if (!validIds(PROMOTION_TARGET, name)) return { ok: false, status: 400, error: "曲名が正しくありません" };
+    if (!["reject", "none"].includes(action)) return { ok: false, status: 400, error: "action は reject / none のどちらかです" };
+    const prev = await this.get(PROMOTION_TARGET, name);
+    if (prev?.applied_at && prev.action === "reject") {
+      return { ok: false, status: 409, error: "すでに却下済みです（config.yaml の promotion.ignore から消すと、また昇格できます）", record: prev };
+    }
+    if (!prev && action === "none") return { ok: true, record: null };
+    const rec = {
+      target: PROMOTION_TARGET, video: name, target_name: "昇格", title: name, channel: null, action,
+      dest: info.playlist ?? null, dest_name: null, decided_at: this.now(), by: info.by ?? null,
+    };
+    await this.repo.put(rec);
+    return { ok: true, record: rec };
+  }
+
   /** 要確認の「管理しない曲」を確認済みにする（action ok）・取り消す（none）。info は {title, by}。 */
   async decideSkipReview(video, action, info = {}) {
     if (!validIds(SKIP_REVIEW_TARGET, video)) return { ok: false, status: 400, error: "動画IDが正しくありません" };
@@ -171,6 +191,10 @@ const TIER_LABEL = { top_favorites: "特にお気に入り", favorites: "お気�
 
 export function stateLabel(rec) {
   if (!rec || rec.action === "none") return "";
+  if (rec.target === PROMOTION_TARGET) {
+    if (rec.action !== "reject") return "";
+    return rec.applied_at ? "却下済み" : "却下する（次回の同期で反映）";
+  }
   if (rec.target === SKIP_REVIEW_TARGET) {
     return rec.applied_at ? "確認済み" : "確認済みにする（次回の同期で反映）";
   }

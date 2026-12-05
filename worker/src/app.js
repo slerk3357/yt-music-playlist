@@ -242,6 +242,22 @@ export async function reviewChannelRoute(c) {
   return json({ record: r.record, label: stateLabel(r.record) });
 }
 
+/** POST /api/promotion 昇格を却下する {name, action: reject|none}（次の同期で songs から外し、promotion.ignore に足す） */
+export async function promotionRoute(c) {
+  const log = c.get("decisions");
+  if (!log) return json({ error: "決定の保存先（D1）が使えません" }, 503);
+  if (c.req.header("Origin") !== new URL(c.req.url).origin) return json({ error: "送信元が違います" }, 403);
+  if (!String(c.req.header("Content-Type") || "").startsWith("application/json")) {
+    return json({ error: "JSON で送ってください" }, 415);
+  }
+  const body = (await c.req.json().catch(() => null)) || {};
+  const p = (c.get("data").sug.promotions || []).find((x) => x.name === body.name);
+  if (!p) return json({ error: "この曲は今の昇格の一覧にありません（ページを読み込み直してください）" }, 404);
+  const r = await log.decidePromotion(p.name, body.action, { playlist: p.playlist_id || null, by: c.get("email") || null });
+  if (!r.ok) return json({ error: r.error, record: r.record ?? null }, r.status);
+  return json({ record: r.record, label: stateLabel(r.record) });
+}
+
 /** POST /api/review/skip 要確認の「管理しない曲」（記録から外した曲）を確認済みにする {video, action: ok|none} */
 export async function reviewSkipRoute(c) {
   const log = c.get("decisions");

@@ -50,7 +50,8 @@ def _label(v: dict | None, vid: str) -> str:
 
 def write_suggestions(md_path: Path, json_path: Path, suggestions: dict, now: datetime, misc: dict | None = None,
                       hand: list | None = None, destinations: list | None = None,
-                      cleanup: list | None = None, skip: dict | None = None) -> None:
+                      cleanup: list | None = None, skip: dict | None = None,
+                      promotions: list | None = None) -> None:
     """追加の提案を、読む用（Markdown）と Worker 用（JSON）に書き出す。"""
     import json
 
@@ -77,7 +78,8 @@ def write_suggestions(md_path: Path, json_path: Path, suggestions: dict, now: da
              f'  "skip": {json.dumps(skip, ensure_ascii=False)},',
              f'  "destinations": {json.dumps(destinations or [], ensure_ascii=False, separators=(",", ":"))},',
              f'  "hand": {json.dumps(hand or [], ensure_ascii=False, separators=(",", ":"))},',
-             f'  "cleanup": {json.dumps(cleanup or [], ensure_ascii=False, separators=(",", ":"))},', '  "groups": [']
+             f'  "cleanup": {json.dumps(cleanup or [], ensure_ascii=False, separators=(",", ":"))},',
+             f'  "promotions": {json.dumps(promotions or [], ensure_ascii=False, separators=(",", ":"))},', '  "groups": [']
     gs = [json.dumps(g, ensure_ascii=False, separators=(",", ":")) for g in groups]
     lines += [f"    {g}{',' if n < len(gs) - 1 else ''}" for n, g in enumerate(gs)]
     lines += ["  ]", "}"]
@@ -496,6 +498,7 @@ def run(config_path="config.yaml", data_dir="data", report_dir="reports",
     views = Views(data / "views.yaml")         # 再生回数（「再生リスト」画面の人気順）
     skip_checked = False                       # 今回「管理しない曲」の中身を読めたか
     skip_conflicts: list[dict] = []            # 「管理しない曲」と管理している再生リストの両方に入っている曲（要確認）
+    promotions: list[dict] = []                # 昇格した曲（Worker の「昇格」画面。却下できる）
     pids: dict[str, str | None] = {}       # 再生リストの key -> ID（途中で終わった場合も finish で使う）
     hand_groups: dict[str, dict] = {}
     fixed = rules.fixed_playlists(cfg)
@@ -530,14 +533,19 @@ def run(config_path="config.yaml", data_dir="data", report_dir="reports",
             rp.write_text(text, encoding="utf-8")
             # 「# 要確認」の項目（Worker の「要確認」画面用）。作成だけの実行でも書く（未登録の再生リストが増えるため）
             from .pull_config import review_items
-            write_review(data / "mix" / "review.json", review_items(cfg) + skip_review_items(skipped, skip_conflicts), now,
+            write_review(data / "mix" / "review.json",
+                         review_items(cfg) + skip_review_items(skipped, skip_conflicts)
+                         + [{"kind": "promotion", "id": pid, "name": r.get("name") or pid, "since": r.get("at")}
+                            for pid, r in sorted((state.get("rejected_promotions") or {}).items())],
+                         now,
                          [{"tier": key, "name": str(e.get("name") or "")} for key, _, _, e in rules.tier_entries(cfg)])
             if not create_only:
                 misc = {"id": pids["misc"], "name": fixed["misc"].name} if pids.get("misc") else None
                 write_suggestions(rdir / "suggestions.md", data / "mix" / "suggestions.json",
                                   suggestions, now, misc=misc, hand=list(hand_groups.values()),
                                   destinations=destinations, cleanup=cleanup_groups,
-                                  skip=skipped.info(pids.get("skip"), fixed["skip"].name))
+                                  skip=skipped.info(pids.get("skip"), fixed["skip"].name),
+                                  promotions=promotions)
         if os.environ.get("GITHUB_STEP_SUMMARY"):
             with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as f:
                 f.write(text + "\n")
@@ -550,7 +558,11 @@ def run(config_path="config.yaml", data_dir="data", report_dir="reports",
         create_missing_playlists(cfg, yt, playlists, alive, ledger, rep, dry_run)
         # config.yaml のどこにも載っていない再生リストは、管理外として ignore_playlists に記録する
         from .pull_config import add_unknown_to_ignore
-        for p in add_unknown_to_ignore(cfg, playlists, today):
+        # 昇格を却下した曲の再生リストは、削除されたら記録を消す（それまでは管理外の再生リストとして扱わない）
+        waiting_delete = state.setdefault("rejected_promotions", {})
+        for pid in [p for p in waiting_delete if p not in alive]:
+            rep.add("昇格を却下した曲の再生リストの削除を確認", f"{waiting_delete.pop(pid).get('name')}: {pid}")
+        for p in add_unknown_to_ignore(cfg, playlists, today, skip=waiting_delete):
             rep.add("管理外として ignore_playlists に追加（要確認）", f"{p['title']}: {p['id']}")
     except QuotaExceeded as e:
         rep.add("警告", f"再生リストの作成中にクォータ上限に達しました: {e}")
@@ -580,6 +592,18 @@ def run(config_path="config.yaml", data_dir="data", report_dir="reports",
             rep.add("管理しない曲として記録（画面で選んだもの）", f"{rec.get('title') or rec['video']} / {rec.get('channel') or ''}")
         if not dry_run:
             decisions.mark(rec, "recorded", now.isoformat(timespec="seconds"))
+    # 1f. 昇格の却下（ミックスAPIの「昇格」画面で選んだもの）：songs から外し、promotion.ignore に足す。
+    #     作った再生リストは消さないので、利用者が YouTube で削除するまで「要確認」に出す
+    from .pull_config import reject_promotion
+    for rec in decisions.pending_promotion_rejects():
+        found = reject_promotion(cfg, rec["video"], dry_run)
+        pl = (found or {}).get("playlist") or {}
+        rep.add("昇格を却下（promotion.ignore に追加）",
+                f"{rec['video']}" + (f"（再生リスト「{pl.get('name')}」は YouTube で削除してください）" if pl.get("id") else ""))
+        if not dry_run:
+            if pl.get("id") and pl["id"] in alive:
+                state.setdefault("rejected_promotions", {})[pl["id"]] = {"name": pl.get("name") or rec["video"], "at": today}
+            decisions.mark(rec, "applied", now.isoformat(timespec="seconds"))
     for rec in decisions.pending_skip_reviews():
         skipped.acknowledge(rec["video"])
         if not dry_run:
@@ -1084,6 +1108,27 @@ def run(config_path="config.yaml", data_dir="data", report_dir="reports",
                                       channel=v.get("channel_title") or it.get("channel"), reason=why)
                 rep.add("設定の変更で提案から外れたため、自動で却下にした曲",
                         f"{tg.pl.name} ← {_label(catalog.get(vid), vid)}（{'、'.join(hit)}）")
+
+    # 8e. 昇格した曲の一覧（Worker の「昇格」画面）。誤った昇格（アーティスト名など）は画面で却下できる
+    by_key = {tg.pl.key: tg for tg in targets}
+    promotions.clear()
+    for i, s in enumerate(cfg.songs()):
+        if not s.get("promoted_at"):
+            continue
+        key = f"song:{i}"
+        pid = pids.get(key)
+        tg = by_key.get(key)
+        ids_ = [e["video_id"] for e in ledger.present(pid)] if pid else []
+        ids_ += [v for v in sorted(tg.auto) if v not in ids_] if tg else []
+        examples = []
+        for vid in ids_[:10]:
+            v = catalog.get(vid) or (ledger.entry(pid, vid) if pid and ledger.status(pid, vid) else {}) or {}
+            examples.append({"id": vid, "title": v.get("title") or vid, "channel": v.get("channel_title")})
+        promotions.append({"name": s["name"], "promoted_at": str(s.get("promoted_at")),
+                           "versions": s.get("promoted_versions"), "playlist_id": pid,
+                           "playlist_name": (s.get("playlist") or {}).get("name") or s["name"],
+                           "count": len(ids_), "examples": examples})
+    promotions.sort(key=lambda p: (p["promoted_at"], p["name"]), reverse=True)
 
     # 8d. 整理リスト：元の再生リストから手で消してほしい曲（システムは消さない）
     #   - 「その他の曲」にあるが、お気に入りの曲（songs。昇格した曲を含む）の再生リストにも入った曲

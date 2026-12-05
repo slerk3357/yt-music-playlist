@@ -165,10 +165,10 @@ test("ルートのファイル構成（Void の routes/）", () => {
   const paths = ROUTE_TABLE.map((r) => `${Object.keys(r.module).filter((k) => k === k.toUpperCase()).join(",")} ${r.path}`).sort();
   assert.deepEqual(paths, [
     "GET /cleanup/:n", "GET /hand/:n", "GET /make", "GET /playlists", "GET /random", "GET /suggestions/:n", "GET /top/:name", "GET /api/catalog",
-    "GET /api/sync/decisions", "POST /api/decide", "POST /api/review/channel", "POST /api/review/skip", "POST /api/sync/ack",
+    "GET /api/sync/decisions", "POST /api/decide", "POST /api/promotion", "POST /api/review/channel", "POST /api/review/skip", "POST /api/sync/ack",
   ].sort());
   // 画面は pages/（React）
-  assert.deepEqual(PAGE_TABLE.map((p) => p.path).sort(), ["/", "/builder", "/cleanup", "/hand", "/reports", "/reports/:id", "/review", "/suggestions"]);
+  assert.deepEqual(PAGE_TABLE.map((p) => p.path).sort(), ["/", "/builder", "/cleanup", "/hand", "/promotions", "/reports", "/reports/:id", "/review", "/suggestions"]);
   for (const p of PAGE_TABLE) assert.equal(typeof p.module.loader, "function", p.path);
 });
 
@@ -797,4 +797,40 @@ test("曲の一覧：公開日・再生回数・再生リストに入れた日�
   const c = await (await createHandler(index).fetch(new Request("https://mix.example/api/catalog"), ENV, CTX)).json();
   assert.deepEqual(c.videos.map((v) => [v.id, v.a, v.d ?? null, v.n ?? null]),
     [["a", ["2026-01-02"], "2025-05-05", 1230], ["b", ["2026-01-03"], null, null]]);
+});
+
+
+test("昇格した曲：一覧と却下（作成済みの再生リストは削除するよう要確認に出す）", async () => {
+  setupWorld();
+  const env = { ...ENV, DECISIONS: fakeNamespace() };
+  const promotions = [
+    { name: "アーティスト名", promoted_at: "2026-12-05", versions: 5, playlist_id: "PLpromo", playlist_name: "アーティスト名", count: 12,
+      examples: [{ id: VID(1), title: "曲1", channel: "A" }] },
+    { name: "未作成の曲", promoted_at: "2026-12-04", versions: 6, playlist_id: null, count: 0, examples: [] }];
+  const w = createHandler(INDEX_DATA, { ...SUG2, promotions });
+  assert.equal((await props(w, "/")).counts.promotions, 2);
+  const v = await props(w, "/promotions", env);
+  assert.equal(v.canDecide, true);
+  assert.deepEqual(v.items.map((x) => [x.name, x.playlistUrl, x.count, x.examples.length]), [
+    ["アーティスト名", "https://www.youtube.com/playlist?list=PLpromo", 12, 1], ["未作成の曲", null, 0, 0]]);
+  let res = await w.fetch(post("/api/promotion", { name: "知らない曲", action: "reject" }), env, CTX);
+  assert.equal(res.status, 404);
+  res = await w.fetch(post("/api/promotion", { name: "アーティスト名", action: "reject" }), env, CTX);
+  assert.equal(res.status, 200);
+  assert.equal((await res.json()).label, "却下する（次回の同期で反映）");
+  const rec = (await props(w, "/promotions", env)).items[0];
+  assert.equal(rec.action, "reject");
+  // 同期が読む決定に入る（target promotion:review、video は曲名、dest は再生リストID）
+  const log = env.DECISIONS.get();
+  const saved = await log.get("promotion:review", "アーティスト名");
+  assert.equal(saved.dest, "PLpromo");
+  await log.ack([{ target: "promotion:review", video: "アーティスト名", decided_at: saved.decided_at, result: "applied" }]);
+  res = await w.fetch(post("/api/promotion", { name: "アーティスト名", action: "none" }), env, CTX);
+  assert.equal(res.status, 409);
+  // 却下した曲の再生リスト（削除待ち）は要確認に出る
+  const review = { version: 1, generated_at: null, items: [{ kind: "promotion", id: "PLpromo", name: "アーティスト名", since: "2026-12-06" }] };
+  const r = await props(createHandler(INDEX_DATA, SUG2, review), "/review");
+  const sec = r.sections.find((s) => s.kind === "promotion");
+  assert.match(sec.title, /YouTube で削除/);
+  assert.equal(sec.items[0].url, "https://www.youtube.com/playlist?list=PLpromo");
 });
