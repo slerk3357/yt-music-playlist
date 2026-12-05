@@ -40,10 +40,17 @@ class FakeYouTube(YouTube):
             out.update({v: self.v[v].get("views", 100) for v in ids[i:i + 50] if v in self.v})
         return out
 
+    hidden = set()           # 自分の再生リストの一覧に出ない（IDで探せば見つかる）再生リスト
+    others = {}              # ほかのチャンネルの再生リスト {ID: 名前}
+
     def my_playlists(self):
         self._spend("list")
-        return [{"id": k, "title": p["title"], "description": p.get("description", ""), "count": len(p["items"])}
-                for k, p in self.pl.items()]
+        return [{"id": k, "title": p["title"], "description": p.get("description", ""), "count": len(p["items"]),
+                 "channel_id": "UCme"} for k, p in self.pl.items() if k not in self.hidden]
+
+    def my_channel(self):
+        self._spend("list")
+        return {"id": "UCme", "title": "わたし"}
 
     topic_channels = set()   # アップロード一覧（UU…）が見つからないチャンネル
     albums = {}              # チャンネルID -> {再生リストID: [動画ID]}
@@ -70,7 +77,9 @@ class FakeYouTube(YouTube):
 
     def playlists_info(self, ids):
         self._spend("list")
-        out = {}
+        out = {pid: {"title": self.pl[pid]["title"], "count": len(self.pl[pid]["items"]), "channel_id": "UCme"}
+               for pid in ids if pid in self.pl}
+        out.update({pid: {"title": t, "count": 0, "channel_id": "UCother"} for pid, t in self.others.items() if pid in ids})
         for group in list(self.albums.values()) + list(self.releases.values()):
             for pid, v in group.items():
                 if pid in ids:
@@ -1359,3 +1368,38 @@ def test_ignored_items_in_review_json(tmp_path):
     cfg = Config(tmp_path / "config.yaml")
     assert [p["id"] for p in ig["playlists"]] == [p["id"] for p in cfg.list("ignore_playlists")]
     assert [c["id"] for c in ig["channels"]] == [c["id"] for c in cfg.list("ignore_channels")]
+
+
+def test_playlists_missing_from_my_list(tmp_path):
+    """config.yaml の再生リストが一覧に出ないとき：IDで探し、見つかれば管理を続ける。見つからなければ id を残して作り直さない。"""
+    import json
+    yt = setup(tmp_path)
+    run(yt=yt, now=day(1, 10), remote=None, **kw(tmp_path))
+    n_before = len(yt.pl)
+    # 一覧に出ないが、IDで見つかる
+    yt.hidden = {"PLmisc"}
+    yt.pl["PLmisc"]["items"].append("c3")
+    text = run(yt=yt, now=day(1, 11), remote=None, **kw(tmp_path))
+    assert "IDで見つかった再生リスト（管理を続けます）" in text and "認可したアカウントのチャンネル: わたし" in text
+    # 削除された（見つからない）：id は残し、作り直さない。要確認に出す
+    yt.hidden = set()
+    misc = yt.pl.pop("PLmisc")
+    text = run(yt=yt, now=day(1, 12), remote=None, **kw(tmp_path))
+    assert "が YouTube で見つかりません。id は残し、作り直しません" in text
+    assert len(yt.pl) == n_before - 1                                   # 作り直していない
+    assert Config(tmp_path / "config.yaml").raw["playlists"]["misc"]["id"] == "PLmisc"
+    review = json.loads((tmp_path / "data/mix/review.json").read_text(encoding="utf-8"))
+    assert [(it["kind"], it["id"]) for it in review["items"] if it["kind"] == "missing"] == [("missing", "PLmisc")]
+    # ほかのチャンネルの再生リストだった（認可したアカウントの違いなど）
+    yt.others = {"PLmisc": "その他の曲"}
+    text = run(yt=yt, now=day(1, 12).replace(hour=12), remote=None, **kw(tmp_path))
+    assert "ほかのチャンネルのものです" in text
+    review = json.loads((tmp_path / "data/mix/review.json").read_text(encoding="utf-8"))
+    assert [it["note"] for it in review["items"] if it["kind"] == "missing"] == ["ほかのチャンネルの再生リスト"]
+    yt.others = {}
+    # 見つかるようになれば、要確認から消える
+    yt.pl["PLmisc"] = misc
+    text = run(yt=yt, now=day(1, 13), remote=None, **kw(tmp_path))
+    assert "見つかるようになった再生リスト" in text
+    review = json.loads((tmp_path / "data/mix/review.json").read_text(encoding="utf-8"))
+    assert not [it for it in review["items"] if it["kind"] == "missing"]

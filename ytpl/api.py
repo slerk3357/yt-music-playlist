@@ -147,6 +147,7 @@ class YouTube:
             for it in r.get("items", []):
                 out.append({"id": it["id"], "title": it["snippet"]["title"],
                             "description": it["snippet"].get("description") or "",
+                            "channel_id": it["snippet"].get("channelId"),
                             "count": it["contentDetails"].get("itemCount")})
             token = r.get("nextPageToken")
             if not token:
@@ -244,6 +245,12 @@ class YouTube:
             token = r.get("nextPageToken")
             if not token:
                 return out
+
+    def my_channel(self) -> dict | None:
+        """認可したアカウントのチャンネル {id, title}（1ユニット）。"""
+        r = self._exec(self.s.channels().list(part="snippet", mine=True), "list")
+        items = r.get("items") or []
+        return {"id": items[0]["id"], "title": items[0]["snippet"].get("title")} if items else None
 
     def playlists_info(self, ids: list[str]) -> dict[str, dict]:
         """再生リストID -> {title, count, channel_id}（50件で1ユニット）。見つからないものは含まれない。"""

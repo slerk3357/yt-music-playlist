@@ -303,6 +303,14 @@ export const REVIEW_KINDS = {
       + "管理外のままでよければ、ignore_playlists のその行の「# 要確認…」のコメントを消します。",
     link: (id: string) => `https://www.youtube.com/playlist?list=${encodeURIComponent(id)}`,
   },
+  missing: {
+    title: "見つからない再生リスト（config.yaml にある再生リスト）",
+    about: "config.yaml に id がある再生リストが、自分の再生リストの一覧にも、ID で探しても見つかりません（削除した・ほかのチャンネルのもの など）。"
+      + "id は config.yaml に残し、作り直しません（新旧の重複を防ぐため）。その再生リストへの追加は止めています。",
+    todo: "削除したなら、config.yaml のその再生リストの id を消すと次の同期で作り直します（要らなければ項目ごと消します）。"
+      + "ほかのチャンネルのものなら、同期に使うアカウント（認可したチャンネル。レポートに出ます）を確かめてください。見つかるようになれば、この一覧から消えます。",
+    link: (id: string) => `https://www.youtube.com/playlist?list=${encodeURIComponent(id)}`,
+  },
   promotion: {
     title: "昇格を却下した曲の再生リスト（YouTube で削除してください）",
     about: "昇格を却下したため、この再生リストはもう管理していません。このシステムは再生リストを消さないので、そのまま残っています。",

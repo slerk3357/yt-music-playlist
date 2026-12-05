@@ -438,6 +438,44 @@ def update_channel(yt: YouTube, catalog: Catalog, cid: str, today: str, rep: Rep
     return [] if first else added
 
 
+def check_missing_playlists(cfg: Config, yt: YouTube, playlists: list[dict], alive: dict, state: dict,
+                            rep: Report, today: str) -> None:
+    """config.yaml に id がある再生リストのうち、自分の再生リストの一覧（playlists.list mine=true）に出ないものを、
+    ID で直接探す（50件で1ユニット）。
+
+    - 見つかり、自分のチャンネルのもの：一覧に出ていないだけなので、そのまま管理を続ける（一覧の反映が遅れている場合など）
+    - 見つかったが、ほかのチャンネルのもの：曲を入れられないので管理しない（認可したアカウント・チャンネルの違いなど）
+    - 見つからない：削除されたか、見られない。**id は config.yaml に残し、作り直さない**（新旧の重複を防ぐ）
+    どちらも state["missing_playlists"] に残し、「要確認」に出す（見つかるようになれば消える）。"""
+    declared = {p.id: p.name for p in rules.declared_playlists(cfg) if p.id}
+    missing = sorted(pid for pid in declared if pid not in alive)
+    record = state.setdefault("missing_playlists", {})
+    for pid in [p for p in record if p not in missing]:
+        rep.add("見つかるようになった再生リスト", f"{record.pop(pid).get('name')}: {pid}")
+    if not missing:
+        return
+    found = yt.playlists_info(missing)
+    me = yt.my_channel()
+    mine = ({p.get("channel_id") for p in playlists} | {(me or {}).get("id")}) - {None}
+    rep.add("お知らせ", f"認可したアカウントのチャンネル: {(me or {}).get('title') or '（チャンネルなし）'}"
+                       f"（{(me or {}).get('id') or '-'}。再生リストは {len(playlists)} 件見えています）")
+    for pid in missing:
+        info = found.get(pid)
+        if info and (not mine or info.get("channel_id") in mine):
+            alive[pid] = info.get("title") or declared[pid]
+            playlists.append({"id": pid, "title": alive[pid], "description": "", "channel_id": info.get("channel_id"),
+                              "count": info.get("count")})
+            record.pop(pid, None)
+            rep.add("お知らせ", f"自分の再生リストの一覧に出ないが、IDで見つかった再生リスト（管理を続けます）: {declared[pid]}: {pid}")
+            continue
+        reason = "other" if info else "missing"
+        prev = record.get(pid) or {}
+        record[pid] = {"name": declared[pid], "reason": reason, "since": prev.get("since") or today}
+        rep.add("警告", (f"再生リスト「{declared[pid]}」（{pid}）は、ほかのチャンネルのものです。曲を入れられないので管理しません"
+                       if info else
+                       f"再生リスト「{declared[pid]}」（{pid}）が YouTube で見つかりません。id は残し、作り直しません"))
+
+
 def create_missing_playlists(cfg: Config, yt: YouTube, playlists: list[dict], alive: dict, ledger: Ledger,
                              rep: Report, dry_run: bool) -> None:
     """config.yaml にある、id のない再生リストをすぐに作る（読み取りや昇格より先）。
@@ -546,7 +584,10 @@ def run(config_path="config.yaml", data_dir="data", report_dir="reports",
             write_review(data / "mix" / "review.json",
                          review_items(cfg) + skip_review_items(skipped, skip_conflicts)
                          + [{"kind": "promotion", "id": pid, "name": r.get("name") or pid, "since": r.get("at")}
-                            for pid, r in sorted((state.get("rejected_promotions") or {}).items())],
+                            for pid, r in sorted((state.get("rejected_promotions") or {}).items())]
+                         + [{"kind": "missing", "id": pid, "name": r.get("name") or pid, "since": r.get("since"),
+                             "note": "ほかのチャンネルの再生リスト" if r.get("reason") == "other" else "YouTube で見つかりません"}
+                            for pid, r in sorted((state.get("missing_playlists") or {}).items())],
                          now,
                          [{"tier": key, "name": str(e.get("name") or "")} for key, _, _, e in rules.tier_entries(cfg)],
                          ignored)
@@ -566,6 +607,7 @@ def run(config_path="config.yaml", data_dir="data", report_dir="reports",
     try:
         playlists = yt.my_playlists()
         alive.update({p["id"]: p["title"] for p in playlists})
+        check_missing_playlists(cfg, yt, playlists, alive, state, rep, today)
         create_missing_playlists(cfg, yt, playlists, alive, ledger, rep, dry_run)
         # config.yaml のどこにも載っていない再生リストは、管理外として ignore_playlists に記録する
         from .pull_config import add_unknown_to_ignore
