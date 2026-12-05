@@ -168,7 +168,7 @@ test("ルートのファイル構成（Void の routes/）", () => {
     "GET /api/sync/decisions", "POST /api/decide", "POST /api/promotion", "POST /api/review/channel", "POST /api/review/skip", "POST /api/sync/ack",
   ].sort());
   // 画面は pages/（React）
-  assert.deepEqual(PAGE_TABLE.map((p) => p.path).sort(), ["/", "/builder", "/cleanup", "/hand", "/promotions", "/reports", "/reports/:id", "/review", "/suggestions"]);
+  assert.deepEqual(PAGE_TABLE.map((p) => p.path).sort(), ["/", "/builder", "/cleanup", "/hand", "/ignored", "/promotions", "/reports", "/reports/:id", "/review", "/suggestions"]);
   for (const p of PAGE_TABLE) assert.equal(typeof p.module.loader, "function", p.path);
 });
 
@@ -846,4 +846,27 @@ test("管理しない記録から外れた曲は、また決められる（提�
   assert.deepEqual(handPending(g, d).map((x) => x.id), [VID(2)]);
   assert.match(stateLabel(rec(VID(2), "released")), /記録から外れました/);
   assert.match(stateLabel({ target: "promotion:review", video: "X", action: "reject", applied_at: "x", result: "expired" }), /却下できませんでした/);
+});
+
+
+test("昇格の承認と、管理外の一覧", async () => {
+  setupWorld();
+  const env = { ...ENV, DECISIONS: fakeNamespace() };
+  const promotions = [{ name: "正しい曲", promoted_at: "2026-12-05", versions: 5, playlist_id: "PLp", count: 3, examples: [] }];
+  const review = { version: 1, generated_at: "2026-12-05T04:17:00+09:00", items: [], ignored: {
+    playlists: [{ id: "PLig", name: "作業用", review: true }], channels: [{ id: "UCig", name: "C" }],
+    videos: [{ id: VID(3), title: "動画3" }], songs: ["アーティスト名"],
+    skipped: [{ id: VID(4), title: "曲4", channel: "D", since: "2026-12-01", by: "worker" }] } };
+  const w = createHandler(INDEX_DATA, { ...SUG2, promotions }, review);
+  const res = await w.fetch(post("/api/promotion", { name: "正しい曲", action: "approve" }), env, CTX);
+  assert.equal(res.status, 200);
+  assert.equal((await res.json()).label, "承認（次回の同期で記録）");
+  assert.equal((await props(w, "/promotions", env)).items[0].action, "approve");
+  const v = await props(w, "/ignored");
+  assert.deepEqual(v.playlists, [{ id: "PLig", name: "作業用", review: true, url: "https://www.youtube.com/playlist?list=PLig" }]);
+  assert.equal(v.channels[0].url, "https://www.youtube.com/channel/UCig");
+  assert.equal(v.videos[0].url, `https://youtu.be/${VID(3)}`);
+  assert.deepEqual(v.songs, ["アーティスト名"]);
+  assert.equal(v.skipped[0].by, "画面で選択");
+  assert.deepEqual((await props(createHandler(INDEX_DATA, SUG2), "/ignored")).playlists, []);   // 前の版のデータ
 });

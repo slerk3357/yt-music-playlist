@@ -1342,3 +1342,20 @@ def test_released_skip_decision_is_evaluated_again(tmp_path):
     d = Decisions(tmp_path / "data/decisions.yaml")
     assert d.records[("PLaliceOther", "c3")]["result"] == "released"
     assert not d.blocks_suggestion("PLaliceOther", "c3")
+
+
+def test_ignored_items_in_review_json(tmp_path):
+    """管理外・対象外にしたもの（Worker の「管理外」画面）を review.json に書き出す。"""
+    import json
+    yt = setup(tmp_path)
+    run(yt=yt, now=day(1, 10), remote=None, **kw(tmp_path))
+    yt.pl[_skip_pid(tmp_path)]["items"].append("c3")
+    remote = FakeRemote([D_("promotion:review", "どこかの曲", "approve")])
+    text = run(yt=yt, now=day(1, 11), remote=remote, **kw(tmp_path))
+    assert "昇格を承認" in text and remote.acks[-1][0]["result"] == "approved"
+    ig = json.loads((tmp_path / "data/mix/review.json").read_text(encoding="utf-8"))["ignored"]
+    assert set(ig) == {"playlists", "channels", "videos", "songs", "skipped"}
+    assert [s["id"] for s in ig["skipped"]] == ["c3"] and ig["skipped"][0]["since"] == "2026-01-11"
+    cfg = Config(tmp_path / "config.yaml")
+    assert [p["id"] for p in ig["playlists"]] == [p["id"] for p in cfg.list("ignore_playlists")]
+    assert [c["id"] for c in ig["channels"]] == [c["id"] for c in cfg.list("ignore_channels")]

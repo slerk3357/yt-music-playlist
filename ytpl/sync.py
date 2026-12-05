@@ -86,14 +86,17 @@ def write_suggestions(md_path: Path, json_path: Path, suggestions: dict, now: da
     json_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
-def write_review(path: Path, items: list[dict], now: datetime, entries: list[dict] | None = None) -> None:
+def write_review(path: Path, items: list[dict], now: datetime, entries: list[dict] | None = None,
+                 ignored: dict | None = None) -> None:
     """config.yaml で「# 要確認」が付いている項目を、Worker 用（JSON）に書き出す。
-    entries は3分類の項目 [{tier, name}]（Worker で「管理対象にする」ときに、追加先として選ぶ）。"""
+    entries は3分類の項目 [{tier, name}]（Worker で「管理対象にする」ときに、追加先として選ぶ）。
+    ignored は管理外・対象外にしたもの（Worker の「管理外」画面）。"""
     import json
 
     path.parent.mkdir(parents=True, exist_ok=True)
     lines = ["{", '  "version": 1,', f'  "generated_at": {json.dumps(now.isoformat(timespec="seconds"))},',
-             f'  "entries": {json.dumps(entries or [], ensure_ascii=False, separators=(",", ":"))},', '  "items": [']
+             f'  "entries": {json.dumps(entries or [], ensure_ascii=False, separators=(",", ":"))},',
+             f'  "ignored": {json.dumps(ignored or {}, ensure_ascii=False, separators=(",", ":"))},', '  "items": [']
     rows = [json.dumps(it, ensure_ascii=False, separators=(",", ":")) for it in items]
     lines += [f"    {r}{',' if n < len(rows) - 1 else ''}" for n, r in enumerate(rows)]
     lines += ["  ]", "}"]
@@ -532,13 +535,21 @@ def run(config_path="config.yaml", data_dir="data", report_dir="reports",
             rp.parent.mkdir(parents=True, exist_ok=True)
             rp.write_text(text, encoding="utf-8")
             # 「# 要確認」の項目（Worker の「要確認」画面用）。作成だけの実行でも書く（未登録の再生リストが増えるため）
-            from .pull_config import review_items
+            from .pull_config import ignored_items, review_items
+            ignored = ignored_items(cfg)
+            ignored["videos"] = [{"id": v, "title": (catalog.get(v) or {}).get("title") or "",
+                                  "channel": (catalog.get(v) or {}).get("channel_title") or ""} for v in ignored["videos"]]
+            ignored["skipped"] = [{"id": v, "title": r.get("title") or "", "channel": r.get("channel") or "",
+                                   "since": r.get("since") or "", "by": r.get("by") or ""}
+                                  for v, r in sorted(skipped.videos.items(), key=lambda kv: kv[1].get("since") or "",
+                                                     reverse=True)]
             write_review(data / "mix" / "review.json",
                          review_items(cfg) + skip_review_items(skipped, skip_conflicts)
                          + [{"kind": "promotion", "id": pid, "name": r.get("name") or pid, "since": r.get("at")}
                             for pid, r in sorted((state.get("rejected_promotions") or {}).items())],
                          now,
-                         [{"tier": key, "name": str(e.get("name") or "")} for key, _, _, e in rules.tier_entries(cfg)])
+                         [{"tier": key, "name": str(e.get("name") or "")} for key, _, _, e in rules.tier_entries(cfg)],
+                         ignored)
             if not create_only:
                 misc = {"id": pids["misc"], "name": fixed["misc"].name} if pids.get("misc") else None
                 write_suggestions(rdir / "suggestions.md", data / "mix" / "suggestions.json",
@@ -612,6 +623,10 @@ def run(config_path="config.yaml", data_dir="data", report_dir="reports",
             if pl.get("id") and pl["id"] in alive:
                 state.setdefault("rejected_promotions", {})[pl["id"]] = {"name": pl.get("name") or rec["video"], "at": today}
             decisions.mark(rec, "applied", now.isoformat(timespec="seconds"))
+    for rec in decisions.pending_promotion_approvals():
+        rep.add("昇格を承認", rec["video"])
+        if not dry_run:
+            decisions.mark(rec, "approved", now.isoformat(timespec="seconds"))
     for rec in decisions.pending_skip_reviews():
         skipped.acknowledge(rec["video"])
         if not dry_run:

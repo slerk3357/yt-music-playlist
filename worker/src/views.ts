@@ -25,12 +25,22 @@ export type Promotion = {
   count?: number; examples?: { id: string; title?: string; channel?: string | null }[];
 };
 export type SkipInfo = { id: string | null; name: string; checked_at: string | null; checked_count?: number; recorded?: number };
+// 管理外・対象外にしたもの（config.yaml の ignore_playlists・ignore_channels・ignore_video_ids・promotion.ignore と、管理しない曲）
+export type Ignored = {
+  playlists?: { id: string; name?: string; review?: boolean }[];
+  channels?: { id: string; name?: string; review?: boolean }[];
+  videos?: { id: string; title?: string; channel?: string }[];
+  songs?: string[];
+  skipped?: { id: string; title?: string; channel?: string; since?: string; by?: string }[];
+};
 export type ReviewItem = {
   kind: string; id: string; name?: string; note?: string; section?: string; video?: string;
   // kind skip（管理しない曲）：入っている管理中の再生リスト、both（両方に入っている）/ released（記録から外した）、外した日
   channel?: string; where?: string[]; state?: string; since?: string;
 };
-export type Review = { version: number; generated_at: string | null; items: ReviewItem[]; entries?: { tier: string; name: string }[] };
+export type Review = {
+  version: number; generated_at: string | null; items: ReviewItem[]; entries?: { tier: string; name: string }[]; ignored?: Ignored;
+};
 export type MixIndex = {
   generated_at?: string | null;
   // added は videos と同じ順の、再生リストに入れた日（YYYY-MM-DD）
@@ -156,6 +166,27 @@ export function menuView({ index, sug, review }: { index: MixIndex; sug: Suggest
       promotions: (sug.promotions || []).length,
     },
     skip: skipView(sug),
+  };
+}
+
+/** 管理外・対象外にしたものの一覧（「管理外」画面） */
+export function ignoredView(review: Review) {
+  const ig: Ignored = review.ignored || {};
+  const yt = (id: string) => `https://youtu.be/${encodeURIComponent(id)}`;
+  return {
+    generatedAt: review.generated_at || null,
+    playlists: (ig.playlists || []).map((p) => ({
+      id: p.id, name: p.name || p.id, review: !!p.review, url: `https://www.youtube.com/playlist?list=${encodeURIComponent(p.id)}`,
+    })),
+    channels: (ig.channels || []).map((c) => ({
+      id: c.id, name: c.name || c.id, review: !!c.review, url: `https://www.youtube.com/channel/${encodeURIComponent(c.id)}`,
+    })),
+    videos: (ig.videos || []).map((v) => ({ id: v.id, title: v.title || v.id, channel: v.channel || "", url: yt(v.id) })),
+    songs: (ig.songs || []).map(String),
+    skipped: (ig.skipped || []).map((v) => ({
+      id: v.id, title: v.title || v.id, channel: v.channel || "", since: v.since || "",
+      by: v.by === "worker" ? "画面で選択" : "再生リストから", url: yt(v.id),
+    })),
   };
 }
 

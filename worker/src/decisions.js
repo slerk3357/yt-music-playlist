@@ -45,7 +45,7 @@ export const CHANNEL_TARGET = "channel:review";
 export const CHANNEL_ACTIONS = ["watch", "keep", "none"];
 // 要確認の「管理しない曲」（管理している再生リストにも入っていたため記録から外した曲）を確認済みにする。video = 動画ID
 export const SKIP_REVIEW_TARGET = "skip:review";
-// 昇格の却下（「昇格」の画面）。video = 昇格した曲の名前（config.yaml の songs の name）
+// 昇格の承認・却下（「昇格」の画面）。video = 昇格した曲の名前（config.yaml の songs の name）
 export const PROMOTION_TARGET = "promotion:review";
 export const TIERS = ["top_favorites", "favorites", "occasional"];
 const CHANNEL_RE = /^UC[0-9A-Za-z_-]{22}$/;
@@ -130,10 +130,10 @@ export class DecisionLog {
     return { ok: true, record: rec };
   }
 
-  /** 昇格を却下する（action reject）・取り消す（none）。反映済みの却下は戻せない。info は {playlist, by}。 */
+  /** 昇格を承認する（approve）・却下する（reject）・取り消す（none）。反映済みの却下は戻せない。info は {playlist, by}。 */
   async decidePromotion(name, action, info = {}) {
     if (!validIds(PROMOTION_TARGET, name)) return { ok: false, status: 400, error: "曲名が正しくありません" };
-    if (!["reject", "none"].includes(action)) return { ok: false, status: 400, error: "action は reject / none のどちらかです" };
+    if (!["approve", "reject", "none"].includes(action)) return { ok: false, status: 400, error: "action は approve / reject / none のどれかです" };
     const prev = await this.get(PROMOTION_TARGET, name);
     if (prev?.applied_at && prev.action === "reject" && prev.result !== "expired") {
       return { ok: false, status: 409, error: "すでに却下済みです（config.yaml の promotion.ignore から消すと、また昇格できます）", record: prev };
@@ -192,6 +192,7 @@ const TIER_LABEL = { top_favorites: "特にお気に入り", favorites: "お気�
 export function stateLabel(rec) {
   if (!rec || rec.action === "none") return "";
   if (rec.target === PROMOTION_TARGET) {
+    if (rec.action === "approve") return rec.applied_at ? "承認済み" : "承認（次回の同期で記録）";
     if (rec.action !== "reject") return "";
     if (rec.result === "expired") return "却下できませんでした（曲が再生リストに入ったため）";
     return rec.applied_at ? "却下済み" : "却下する（次回の同期で反映）";

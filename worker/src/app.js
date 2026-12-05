@@ -242,7 +242,7 @@ export async function reviewChannelRoute(c) {
   return json({ record: r.record, label: stateLabel(r.record) });
 }
 
-/** POST /api/promotion 昇格を却下する {name, action: reject|none}（次の同期で songs から外し、promotion.ignore に足す） */
+/** POST /api/promotion 昇格を承認・却下する {name, action: approve|reject|none}（却下は次の同期で songs から外し、promotion.ignore に足す） */
 export async function promotionRoute(c) {
   const log = c.get("decisions");
   if (!log) return json({ error: "決定の保存先（D1）が使えません" }, 503);

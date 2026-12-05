@@ -110,6 +110,25 @@ def review_items(cfg: Config) -> list[dict]:
     return out
 
 
+def ignored_items(cfg: Config) -> dict:
+    """管理外・対象外にしたもの（Worker の「管理外」画面に出す）。config.yaml の ignore_playlists・ignore_channels・
+    ignore_video_ids・promotion.ignore。「# 要確認」が付いているものは review: true（まだ確かめていない）。"""
+    flagged = {(r["kind"], r["id"]) for r in review_items(cfg)}
+
+    def rows(section, kind):
+        out = []
+        for item in cfg.list(section):
+            if isinstance(item, dict) and item.get("id"):
+                out.append({"id": str(item["id"]), "name": str(item.get("name") or ""),
+                            **({"review": True} if (kind, str(item["id"])) in flagged else {})})
+        return out
+
+    promo = (cfg.raw.get("promotion") or {}).get("ignore") or []
+    return {"playlists": rows("ignore_playlists", "playlist"), "channels": rows("ignore_channels", "channel"),
+            "videos": [str(v) for v in cfg.list("ignore_video_ids") if v],
+            "songs": [str(s) for s in promo if s]}
+
+
 def add_review_links(cfg: Config, docs: dict) -> list[dict]:
     """ignore_channels の「# 要確認」のうち、理由の曲へのリンクがないもの（前の版で追加したもの）に、
     台帳から見つけたそのチャンネルの曲のリンクを書き足す（保存はしない）。書き足した項目を返す。"""

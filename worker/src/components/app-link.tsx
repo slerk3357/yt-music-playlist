@@ -1,16 +1,11 @@
 // YouTube / YouTube Music のアプリを確実に開くためのリンク。
 // Android では music.youtube.com の URL でも、端末の設定によって YouTube アプリやブラウザが開くことがあるため、
-// 画面を開いた端末が Android なら app=intent を付けて、開くアプリ（パッケージ）を指定する。
+// 端末に Android を選んでいれば（メニューの「リンクの開き方」。「自動」なら User-Agent で判定）app=intent を付けて、
+// 開くアプリ（パッケージ）を指定する intent: リンクにする。それ以外は https: リンク。
 import type { ComponentProps } from 'react';
-import { useEffect, useState } from 'react';
+import { useIntentLinks } from './os';
 
-export function useAndroid() {
-  const [android, setAndroid] = useState(false);
-  useEffect(() => {
-    setAndroid(/Android/i.test(navigator.userAgent));
-  }, []);
-  return android;
-}
+export const useAndroid = useIntentLinks;
 
 export function withApp(href: string, android: boolean) {
   if (!android || /[?&]app=/.test(href)) return href;
