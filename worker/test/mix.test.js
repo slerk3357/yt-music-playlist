@@ -834,3 +834,16 @@ test("昇格した曲：一覧と却下（作成済みの再生リストは削�
   assert.match(sec.title, /YouTube で削除/);
   assert.equal(sec.items[0].url, "https://www.youtube.com/playlist?list=PLpromo");
 });
+
+
+test("管理しない記録から外れた曲は、また決められる（提案・手動で追加の一時リストに戻る）", async () => {
+  const { undecided, handPending } = await import("../src/views.ts");
+  const { stateLabel } = await import("../src/decisions.js");
+  const g = { name: "G", id: "PLg", items: [{ id: VID(1) }, { id: VID(2) }] };
+  const rec = (id, result) => ({ target: "PLg", video: id, action: "skip", applied_at: "x", result });
+  const d = new Map([[`PLg:${VID(1)}`, rec(VID(1), "recorded")], [`PLg:${VID(2)}`, rec(VID(2), "released")]]);
+  assert.deepEqual(undecided(g, d).map((x) => x.id), [VID(2)]);
+  assert.deepEqual(handPending(g, d).map((x) => x.id), [VID(2)]);
+  assert.match(stateLabel(rec(VID(2), "released")), /記録から外れました/);
+  assert.match(stateLabel({ target: "promotion:review", video: "X", action: "reject", applied_at: "x", result: "expired" }), /却下できませんでした/);
+});

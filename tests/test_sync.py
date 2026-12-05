@@ -141,7 +141,11 @@ class FakeYouTube(YouTube):
         self.pl[pid] = {"title": title, "items": [], "description": CREATED_MARK}
         return pid
 
+    full_titles = set()      # この名前の再生リストには入れられない（クォータ切れの代わり）
+
     def add_item(self, pid, vid):
+        if self.pl[pid]["title"] in self.full_titles:
+            raise QuotaExceeded("fake")
         self._spend("insert")
         self.pl[pid]["items"].append(vid)
         return f"{pid}-{vid}"
@@ -1275,6 +1279,7 @@ def test_reject_promotion_from_worker(tmp_path):
     """昇格を画面で却下：songs から外し promotion.ignore に足す。作った再生リストは消さず、削除されるまで要確認に出す。"""
     import json
     yt = setup(tmp_path)
+    yt.full_titles = {"夜の曲"}                  # 昇格した曲の再生リストに、まだ曲が入っていない
     yt.pl["PLmisc"]["items"] = ["c2"]
     run(yt=yt, now=day(1, 10), remote=None, **kw(tmp_path))
     yt.pl["PLbob"]["items"].append("b1")
@@ -1304,3 +1309,36 @@ def test_reject_promotion_from_worker(tmp_path):
     assert "昇格を却下した曲の再生リストの削除を確認" in text
     review = json.loads((tmp_path / "data/mix/review.json").read_text(encoding="utf-8"))
     assert not [it for it in review["items"] if it["kind"] == "promotion"]
+
+
+def test_promotion_can_be_rejected_only_until_songs_are_added(tmp_path):
+    """昇格を却下できるのは、曲が実際にその再生リストに入るまで。入ったら一覧に出さず、却下も反映しない。"""
+    import json
+    yt = setup(tmp_path)
+    yt.pl["PLmisc"]["items"] = ["c2"]
+    run(yt=yt, now=day(1, 10), remote=None, **kw(tmp_path))
+    yt.pl["PLbob"]["items"].append("b1")
+    run(yt=yt, now=day(1, 11), remote=None, **kw(tmp_path))       # 昇格して、同じ実行で曲も入る
+    assert any(s["name"] == "夜の曲" for s in Config(tmp_path / "config.yaml").songs())
+    assert not json.loads((tmp_path / "data/mix/suggestions.json").read_text(encoding="utf-8"))["promotions"]
+    remote = FakeRemote([D_("promotion:review", "夜の曲", "reject")])
+    text = run(yt=yt, now=day(1, 12), remote=remote, **kw(tmp_path))
+    assert "昇格の却下を反映しませんでした" in text
+    assert {r["video"]: r["result"] for r in remote.acks[-1]} == {"夜の曲": "expired"}
+    assert any(s["name"] == "夜の曲" for s in Config(tmp_path / "config.yaml").songs())
+
+
+def test_released_skip_decision_is_evaluated_again(tmp_path):
+    """画面で「管理しない」にした曲も、管理している再生リストに入ったら記録から外し、提案の対象に戻す。"""
+    from ytpl.decisions import Decisions
+    yt = setup(tmp_path)
+    run(yt=yt, now=day(1, 10), remote=None, **kw(tmp_path))
+    remote = FakeRemote([D_("PLaliceOther", "c3", "skip")])
+    run(yt=yt, now=day(1, 11), remote=remote, **kw(tmp_path))
+    assert "c3" in load_yaml(tmp_path / "data/skipped.yaml")["videos"]
+    yt.pl["PLmisc"]["items"].append("c3")
+    run(yt=yt, now=day(1, 12), remote=None, **kw(tmp_path))
+    assert "c3" not in (load_yaml(tmp_path / "data/skipped.yaml")["videos"] or {})
+    d = Decisions(tmp_path / "data/decisions.yaml")
+    assert d.records[("PLaliceOther", "c3")]["result"] == "released"
+    assert not d.blocks_suggestion("PLaliceOther", "c3")

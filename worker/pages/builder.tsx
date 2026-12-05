@@ -9,7 +9,7 @@ import { Input } from '../src/components/ui/input';
 import { NativeSelect } from '../src/components/ui/native-select';
 import { PageHeader, asOf } from '../src/components/page-header';
 import { useAndroid, withApp } from '../src/components/app-link';
-import { MAX_SELECTED, SORTS, addAll, addedOf, buildHaystack, search, shuffle, sortHits, type SortKey } from '../src/builder.ts';
+import { MAX_SELECTED, SORTS, addAll, addedOf, buildHaystack, search, shuffle, sortHits, sortValue, type SortKey } from '../src/builder.ts';
 import type { Catalog } from '../src/views.ts';
 
 const PAGE = 100; // 一度に表示する検索結果の数
@@ -87,6 +87,11 @@ export default function Builder() {
     [catalog, haystack, q, playlist, channel, sort],
   );
   useEffect(() => setShown(PAGE), [q, playlist, channel, sort]);
+  // 並べ替えに使う値が分かる曲の数（同期で記録するまでは分からない）
+  const sortable = useMemo(
+    () => (catalog && sort !== 'relevance' ? hits.filter((i) => sortValue(catalog, i, sort, playlist) !== null).length : null),
+    [catalog, hits, sort, playlist],
+  );
 
   const byId = useMemo(() => new Map((catalog?.videos || []).map((v) => [v.id, v])), [catalog]);
   const chosen = new Set(selected);
@@ -182,7 +187,10 @@ export default function Builder() {
             </NativeSelect>
           </label>
           <div className="flex flex-wrap items-center gap-2 pt-1">
-            <span className="text-muted-foreground text-sm">{catalog ? `${hits.length} 曲が一致` : '読み込み中…'}</span>
+            <span className="text-muted-foreground text-sm">
+              {catalog ? `${hits.length} 曲が一致` : '読み込み中…'}
+              {sortable !== null && sortable < hits.length && `（うち並べ替えの値がある曲 ${sortable} 曲。ない曲は最後）`}
+            </span>
             <span className="flex-1" />
             <Button size="sm" variant="secondary" disabled={!hits.length || full} onClick={() => addHits(false)}>
               <Plus />一致した曲を追加
@@ -194,6 +202,13 @@ export default function Builder() {
         </CardContent>
       </Card>
 
+      {sortable === 0 && hits.length > 0 && (
+        <Alert className="mb-4">
+          <AlertDescription>
+            この並べ替えに使う情報（追加日・公開日・再生回数）がまだありません。次の毎日の同期で記録され、そのあとのデプロイから使えます。
+          </AlertDescription>
+        </Alert>
+      )}
       {error && (
         <Alert variant="destructive" className="mb-4">
           <AlertDescription>{error}</AlertDescription>

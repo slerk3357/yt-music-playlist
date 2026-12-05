@@ -46,15 +46,19 @@ export function addedOf(v: CatalogVideo, playlist: number | null): string {
   return v.a.filter(Boolean).sort()[0] || '';
 }
 
+/** 並べ替えに使う値（分からなければ null）。 */
+export function sortValue(catalog: Catalog, i: number, sort: SortKey, playlist: number | null = null): string | number | null {
+  if (sort === 'relevance') return null;
+  const field = sort.split('-')[0];
+  const v = catalog.videos[i];
+  if (field === 'views') return typeof v.n === 'number' ? v.n : null;
+  return (field === 'added' ? addedOf(v, playlist) : v.d || '') || null;
+}
+
 export function sortHits(catalog: Catalog, hits: number[], sort: SortKey, playlist: number | null = null): number[] {
   if (sort === 'relevance') return hits;
-  const [field, dir] = sort.split('-') as ['added' | 'published' | 'views', 'asc' | 'desc'];
-  const key = (i: number): string | number | null => {
-    const v = catalog.videos[i];
-    if (field === 'views') return typeof v.n === 'number' ? v.n : null;
-    const s = field === 'added' ? addedOf(v, playlist) : v.d || '';
-    return s || null;
-  };
+  const dir = sort.split('-')[1] as 'asc' | 'desc';
+  const key = (i: number) => sortValue(catalog, i, sort, playlist);
   const keyed = hits.map((i, order) => ({ i, order, k: key(i) }));
   keyed.sort((x, y) => {
     if (x.k === null || y.k === null) return x.k === y.k ? x.order - y.order : x.k === null ? 1 : -1;

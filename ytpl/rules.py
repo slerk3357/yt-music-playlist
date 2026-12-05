@@ -890,12 +890,6 @@ def official_names(s: dict, official: set, idx: "Index", cfg: Config) -> list[st
     return out
 
 
-def duplicate_losers(cfg: Config, idx: Index) -> set[str]:
-    """同じ人の同じ曲で、より優先度の高い版（MV等）がすでにある動画。"""
-    ents = entity_map(cfg)
-    return set(idx.r) - dedupe(set(idx.r), idx, lambda c: ents.get(c) or c)
-
-
 def needs_unsorted(vid: str, roles: dict, idx: Index, auto_hits: int, cand_hits: int) -> bool:
     """新着動画を「未仕分け」に仮保存すべきか（判断待ちの候補、またはどこにも自動で入らない曲）。"""
     rec = idx.r.get(vid)

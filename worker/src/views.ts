@@ -80,7 +80,7 @@ export function handPending(g: HandGroup, decisions: Decisions | null) {
   if (!decisions) return g.items;
   return g.items.filter((it) => {
     const r = decisions.get(`${g.id}:${it.id}`);
-    return !r || r.action !== "skip";
+    return !r || r.action !== "skip" || r.result === "released";
   });
 }
 
@@ -116,7 +116,8 @@ export function undecided(g: SugGroup, decisions: Decisions | null): SugItem[] {
   if (!decisions || !g.id) return g.items;
   return g.items.filter((it) => {
     const r = decisions.get(`${g.id}:${it.id}`);
-    return !r || r.action === "none" || (ADD_ACTIONS.includes(r.action) && r.applied_at && !isFixed(r));
+    return !r || r.action === "none" || (ADD_ACTIONS.includes(r.action) && r.applied_at && !isFixed(r))
+      || (r.action === "skip" && r.result === "released");   // 管理しない記録から外れた曲は、決め直す
   });
 }
 

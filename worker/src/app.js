@@ -166,9 +166,9 @@ export async function makeRoute(c) {
 /** GET /api/catalog 「再生リスト」画面で検索する、管理している曲の一覧 */
 export function catalogRoute(c) {
   const { catalog } = c.get("data");
-  // 中身はデプロイごとに決まるので、ブラウザに少しの間覚えさせる（ログインした人だけのデータなので private）
+  // 中身はデプロイごとに変わるので、ブラウザには覚えさせない（ログインした人だけのデータなので private）
   return new Response(JSON.stringify(catalog), {
-    headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "private, max-age=600" },
+    headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "private, no-cache" },
   });
 }
 

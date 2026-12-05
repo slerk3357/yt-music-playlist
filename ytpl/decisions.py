@@ -209,7 +209,9 @@ class Decisions:
         r = self.records.get((target, video)) if target else None
         if not r:
             return False
-        if r.get("action") in ("reject", "skip"):
+        if r.get("action") == "skip":
+            return r.get("result") != "released"   # 管理している再生リストに入って、記録から外れたものは出し直す
+        if r.get("action") == "reject":
             return True
         return r.get("action") in ADD_ACTIONS and r.get("result") != "failed"
 

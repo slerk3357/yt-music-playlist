@@ -1,5 +1,5 @@
 // 昇格した曲：「その他の曲」などに同じ曲がたまって「お気に入りの曲」に昇格した曲の一覧。
-// 誤った昇格（特にアーティスト名を曲名と取り違えたもの）は却下できる。次の同期で config.yaml の songs から外し、
+// 誤った昇格（特にアーティスト名を曲名と取り違えたもの）は、曲が実際にその再生リストに入るまで却下できる。次の同期で config.yaml の songs から外し、
 // promotion.ignore に足す（もう昇格しない）。作った再生リストは、このシステムでは消さないので YouTube で削除してもらう
 import { AlertTriangle, ExternalLink, Undo2, X } from 'lucide-react';
 import { useState } from 'react';
@@ -55,6 +55,7 @@ function PromotionCard({ it, canDecide }: { it: Item; canDecide: boolean }) {
       <CardContent className="space-y-3">
         {it.examples.length > 0 && (
           <ul className="text-sm">
+            <li className="text-muted-foreground text-xs">入れる予定の曲</li>
             {it.examples.map((e) => (
               <li key={e.id} className="truncate">
                 <a href={`https://youtu.be/${encodeURIComponent(e.id)}`} className="hover:underline">{e.title}</a>
@@ -103,7 +104,7 @@ export default function Promotions({ generatedAt, canDecide, items }: Props) {
   return (
     <>
       <PageHeader title="昇格した曲">
-        {items.length} 曲{asOf(generatedAt)}。「その他の曲」などに同じ曲がたまったため、「お気に入りの曲」として専用の再生リストを作った曲です（新しい順）。
+        {items.length} 曲{asOf(generatedAt)}。「その他の曲」などに同じ曲がたまったため「お気に入りの曲」に昇格し、まだその再生リストに曲が入っていないものです（新しい順）。
       </PageHeader>
       <Card className="mb-4">
         <CardContent className="space-y-2 text-sm">
@@ -112,6 +113,7 @@ export default function Promotions({ generatedAt, canDecide, items }: Props) {
             <code>songs</code> から外し、<code>promotion.ignore</code> に足すので、もう昇格しません。
           </p>
           <p>
+            却下できるのは、昇格してから<b>曲が実際にその再生リストに入るまで</b>です（入ったものはこの一覧から消えます）。
             <b>再生リストを作成済みの場合は、YouTube で削除してください。</b>このシステムは再生リストを消さないため、削除するまで「要確認」に出ます。
           </p>
         </CardContent>

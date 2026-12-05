@@ -593,9 +593,17 @@ def run(config_path="config.yaml", data_dir="data", report_dir="reports",
         if not dry_run:
             decisions.mark(rec, "recorded", now.isoformat(timespec="seconds"))
     # 1f. 昇格の却下（ミックスAPIの「昇格」画面で選んだもの）：songs から外し、promotion.ignore に足す。
+    #     却下できるのは、昇格してから曲が実際にその再生リストに入るまで（入っていたら期限切れ）。
     #     作った再生リストは消さないので、利用者が YouTube で削除するまで「要確認」に出す
     from .pull_config import reject_promotion
     for rec in decisions.pending_promotion_rejects():
+        song = next((s for s in cfg.songs() if s.get("promoted_at") and s["name"] == rec["video"]), None)
+        spid = ((song or {}).get("playlist") or {}).get("id")
+        if spid and ledger.present(spid):
+            rep.add("警告", f"昇格の却下を反映しませんでした（「{rec['video']}」の再生リストに、もう曲が入っています）")
+            if not dry_run:
+                decisions.mark(rec, "expired", now.isoformat(timespec="seconds"))
+            continue
         found = reject_promotion(cfg, rec["video"], dry_run)
         pl = (found or {}).get("playlist") or {}
         rep.add("昇格を却下（promotion.ignore に追加）",
@@ -786,6 +794,10 @@ def run(config_path="config.yaml", data_dir="data", report_dir="reports",
         where = kept_in(vid)
         if where:
             rec = skipped.release(vid, where, today)
+            # 画面で「管理しない」にした記録も外し、提案・追加の対象として評価し直す
+            for d in [r for r in decisions.records.values() if r.get("action") == "skip" and r.get("video") == vid]:
+                if not dry_run:
+                    decisions.mark(d, "released", now.isoformat(timespec="seconds"))
             rep.add("要確認：管理しない曲の記録から外した（管理している再生リストにも入っているため）",
                     f"{_label(catalog.get(vid) or {'title': rec.get('title'), 'channel_title': rec.get('channel')}, vid)}: "
                     f"{'、'.join(where)}")
@@ -1109,7 +1121,9 @@ def run(config_path="config.yaml", data_dir="data", report_dir="reports",
                 rep.add("設定の変更で提案から外れたため、自動で却下にした曲",
                         f"{tg.pl.name} ← {_label(catalog.get(vid), vid)}（{'、'.join(hit)}）")
 
-    # 8e. 昇格した曲の一覧（Worker の「昇格」画面）。誤った昇格（アーティスト名など）は画面で却下できる
+    # 8e. 昇格した曲の一覧（Worker の「昇格」画面）。誤った昇格（アーティスト名など）は画面で却下できる。
+    #     却下できるのは、昇格してから曲が実際にその再生リストに入るまで（入っている再生リストは載せない）。
+    #     examples は、その再生リストに入れる予定の曲（書き込み待ち・手動で追加を含む）
     by_key = {tg.pl.key: tg for tg in targets}
     promotions.clear()
     for i, s in enumerate(cfg.songs()):
@@ -1117,8 +1131,10 @@ def run(config_path="config.yaml", data_dir="data", report_dir="reports",
             continue
         key = f"song:{i}"
         pid = pids.get(key)
+        if pid and ledger.present(pid):
+            continue
         tg = by_key.get(key)
-        ids_ = [e["video_id"] for e in ledger.present(pid)] if pid else []
+        ids_ = [e["video_id"] for e in ledger.present_or_pending(pid)] if pid else []
         ids_ += [v for v in sorted(tg.auto) if v not in ids_] if tg else []
         examples = []
         for vid in ids_[:10]:

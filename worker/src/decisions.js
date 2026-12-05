@@ -135,7 +135,7 @@ export class DecisionLog {
     if (!validIds(PROMOTION_TARGET, name)) return { ok: false, status: 400, error: "曲名が正しくありません" };
     if (!["reject", "none"].includes(action)) return { ok: false, status: 400, error: "action は reject / none のどちらかです" };
     const prev = await this.get(PROMOTION_TARGET, name);
-    if (prev?.applied_at && prev.action === "reject") {
+    if (prev?.applied_at && prev.action === "reject" && prev.result !== "expired") {
       return { ok: false, status: 409, error: "すでに却下済みです（config.yaml の promotion.ignore から消すと、また昇格できます）", record: prev };
     }
     if (!prev && action === "none") return { ok: true, record: null };
@@ -193,6 +193,7 @@ export function stateLabel(rec) {
   if (!rec || rec.action === "none") return "";
   if (rec.target === PROMOTION_TARGET) {
     if (rec.action !== "reject") return "";
+    if (rec.result === "expired") return "却下できませんでした（曲が再生リストに入ったため）";
     return rec.applied_at ? "却下済み" : "却下する（次回の同期で反映）";
   }
   if (rec.target === SKIP_REVIEW_TARGET) {
@@ -215,7 +216,9 @@ export function stateLabel(rec) {
   }
   if (rec.action === "skip") {
     if (!rec.applied_at) return "管理しない予定（次回の同期で記録）";
-    return rec.result === "recorded" ? "管理しない曲として記録済み" : `管理しない曲として記録できませんでした（${rec.error || rec.result}）`;
+    if (rec.result === "recorded") return "管理しない曲として記録済み";
+    if (rec.result === "released") return "管理しない記録から外れました（管理している再生リストに入ったため）";
+    return `管理しない曲として記録できませんでした（${rec.error || rec.result}）`;
   }
   return "却下";
 }
