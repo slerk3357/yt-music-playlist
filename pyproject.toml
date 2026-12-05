@@ -1,0 +1,30 @@
+# Python 側（毎日の同期・config.yaml の確認など。ytpl/）の依存。uv で使う:
+#   uv run python -m ytpl.check        # 初回は .venv を作って依存を入れる
+#   uv run --group dev pytest          # テスト
+# GitHub Actions は、ここから作ったハッシュ付きの requirements.txt を pip で入れる。依存を変えたら作り直す:
+#   uv pip compile pyproject.toml --generate-hashes --python-version 3.12 -o requirements.txt
+[project]
+name = "yt-music-playlist"
+version = "0"
+description = "YouTube の音楽の再生リストを毎日仕分けし、ミックスAPI（Cloudflare Workers）に索引を渡す"
+requires-python = ">=3.12"
+dependencies = [
+    "google-api-python-client>=2.100",
+    "google-auth>=2.20",
+    "ruamel.yaml>=0.18",
+]
+
+[dependency-groups]
+dev = ["pytest"]
+# scripts/get_token.py（自前の OAuth クライアントでリフレッシュトークンを作るとき）
+token = ["google-auth-oauthlib"]
+
+[tool.uv]
+# このリポジトリは Python のパッケージとしては配らない（ytpl/ を python -m で動かすだけ）。
+# package = false にしないと、uv がビルドのために src/<名前>/__init__.py を探す（`uv init --package` などで作られる）。
+# ルートの src/ はミックスAPI（Void / TypeScript）のソースなので、Python のファイルは置かない。
+package = false
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

@@ -1,0 +1,286 @@
+// 各ルート（routes/。画面以外）の処理。画面は pages/（React）にある。Hono の Context（c）を受け取り、Response を返す。
+//
+// c.get("data")      : { index, sug, review, sugIndex }（ビルド時に組み込んだデータ。middleware/02.context.js）
+// c.get("decisions") : DecisionLog（決定の保存先。D1）
+// c.get("email")     : ログインした人のメールアドレス（middleware/01.access.js）
+//
+// YouTube Data API は使わない（クォータ消費 0）。一時リストは watch_videos で作る。
+import { ACTIONS, stateLabel } from "./decisions.js";
+import {
+  MAX_VIDEOS, YT_PACKAGE, intentUrl, musicUrl, parseWatchRedirect, pickMix, watchVideosUrl, youtubeUrl,
+} from "./mix.js";
+import {
+  EMPTY_REVIEW, EMPTY_SUGGESTIONS, catalogView, handIndex, handPending, managedIds, readDecisions, suggestionIndex,
+  undecided,
+} from "./views.ts";
+
+/** 組み込んだデータから、ルートで使うデータを作る。 */
+export function buildData(index, suggestions, review, reports = []) {
+  const sug = { ...EMPTY_SUGGESTIONS, ...(suggestions || {}) };
+  return {
+    index, sug, review: { ...EMPTY_REVIEW, ...(review || {}) }, sugIndex: suggestionIndex(sug), handIndex: handIndex(sug),
+    // 「再生リスト」用（組み込みデータから一度だけ作る）
+    catalog: catalogView(index), managed: managedIds(index),
+    reports: reports || [],
+  };
+}
+
+const NO_STORE = { "Cache-Control": "no-store" };
+
+export const text = (body, status = 200) =>
+  new Response(body, { status, headers: { "Content-Type": "text/plain; charset=utf-8", ...NO_STORE } });
+export const json = (data, status = 200) =>
+  new Response(JSON.stringify(data, null, 2), { status, headers: { "Content-Type": "application/json; charset=utf-8", ...NO_STORE } });
+const redirect = (location) => new Response(null, { status: 302, headers: { Location: location, ...NO_STORE } });
+
+/** watch_videos で一時リスト（TLGG…）を作り、v と list を返す。失敗したら null。 */
+export async function resolveTemporaryList(videoIds, fetchImpl = fetch) {
+  const res = await fetchImpl(watchVideosUrl(videoIds), {
+    redirect: "manual",
+    headers: {
+      Cookie: "SOCS=CAI", // 同意画面（consent.youtube.com）へのリダイレクトを避ける
+      "User-Agent": "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126 Mobile Safari/537.36",
+      "Accept-Language": "ja,en;q=0.8",
+    },
+  });
+  return parseWatchRedirect(res.headers.get("location"));
+}
+
+const query = (c) => c.req.query() || {};
+const wantsJson = (q) => q.format === "json";
+const pageOf = (q) => Math.max(0, Number.parseInt(q.p ?? "0", 10) || 0);
+const tempList = (c, ids) => (c.get("resolveTemporaryList") || resolveTemporaryList)(ids).catch(() => null);
+
+// ---- 一時リストへのリダイレクト ----------------------------------------------------------
+
+/** GET /random・/playlists?k=3・/top/<name> ミックス（YouTube Music の一時リストへ 302） */
+export async function mixRoute(c, mode) {
+  const q = query(c);
+  const mix = pickMix(c.get("data").index, mode, { ...q, name: c.req.param("name") });
+  if (mix.error) return wantsJson(q) ? json(mix, mix.status) : text(mix.error, mix.status);
+  if (mix.videos.length === 0) return text("対象の曲がありません", 404);
+  const temp = await tempList(c, mix.videos);
+  const music = temp ? musicUrl(temp, q.open) : null;
+  const youtube = temp ? youtubeUrl(temp) : null;
+  // to=youtube なら YouTube、それ以外は YouTube Music で開く。
+  // 一時リストを作れなかったときは、watch_videos の URL を直接開く（YouTube 側で一時リストになる）
+  let target;
+  if (q.to === "youtube") target = youtube ? (q.app === "intent" ? intentUrl(youtube, YT_PACKAGE) : youtube) : watchVideosUrl(mix.videos);
+  else target = music ? (q.app === "intent" ? intentUrl(music) : music) : watchVideosUrl(mix.videos);
+  if (wantsJson(q)) {
+    return json({ ...mix, temporary_list: temp?.list ?? null, music_url: music, youtube_url: youtube, open_url: target });
+  }
+  return redirect(target);
+}
+
+/**
+ * 一時リストを開く URL。既定は YouTube Music（一時リストをまとめて再生リストに保存できるのは YouTube Music アプリだけのため）。
+ * to=youtube で YouTube。一時リストを作れなかったときは watch_videos（YouTube）。
+ */
+function tempTarget(q, temp, ids) {
+  if (!temp) return watchVideosUrl(ids);
+  if (q.to === "youtube") return q.app === "intent" ? intentUrl(youtubeUrl(temp), YT_PACKAGE) : youtubeUrl(temp);
+  return q.app === "intent" ? intentUrl(musicUrl(temp)) : musicUrl(temp);
+}
+
+/** GET /suggestions/<n>?p=0&to=youtube n 番目の提案先の未決定の曲を、50曲ずつ一時リストで開く（既定は YouTube Music） */
+export async function suggestionsOpenRoute(c) {
+  const q = query(c);
+  const g = (c.get("data").sug.groups || [])[Number(c.req.param("n"))];
+  const page = pageOf(q);
+  const decisions = await readDecisions(c);
+  const ids = g ? undecided(g, decisions).slice(page * MAX_VIDEOS, (page + 1) * MAX_VIDEOS).map((it) => it.id) : [];
+  if (ids.length === 0) return text("提案がありません", 404);
+  const temp = await tempList(c, ids);
+  const target = tempTarget(q, temp, ids);
+  if (wantsJson(q)) return json({ name: g.name, videos: ids, temporary_list: temp?.list ?? null, open_url: target });
+  return redirect(target);
+}
+
+/**
+ * GET /hand/<n>?p=0&to=youtube n 番目の再生リストに手動で追加してほしい曲（「管理しない」にした曲を除く）を、
+ * 50曲ずつ一時リストで開く。既定は YouTube Music（アプリで一時リストをまとめて再生リストに保存する）
+ */
+export async function handOpenRoute(c) {
+  const q = query(c);
+  const g = (c.get("data").sug.hand || [])[Number(c.req.param("n"))];
+  const page = pageOf(q);
+  const decisions = await readDecisions(c);
+  const ids = g ? handPending(g, decisions).slice(page * MAX_VIDEOS, (page + 1) * MAX_VIDEOS).map((it) => it.id) : [];
+  if (ids.length === 0) return text("手動で追加してほしい曲がありません", 404);
+  const temp = await tempList(c, ids);
+  const target = tempTarget(q, temp, ids);
+  if (wantsJson(q)) return json({ name: g.name, videos: ids, temporary_list: temp?.list ?? null, open_url: target });
+  return redirect(target);
+}
+
+/**
+ * GET /cleanup/<n>?p=0&to=music|youtube  整理リスト（n 番目の再生リストから手で消してほしい曲）を、50曲ずつ一時リストで開く。
+ * 既定は YouTube（消す作業はアプリの再生リストで行うため、まず曲を確かめる用）。
+ */
+export async function cleanupOpenRoute(c) {
+  const q = query(c);
+  const g = (c.get("data").sug.cleanup || [])[Number(c.req.param("n"))];
+  const page = pageOf(q);
+  const ids = g ? g.items.slice(page * MAX_VIDEOS, (page + 1) * MAX_VIDEOS).map((it) => it.id) : [];
+  if (ids.length === 0) return text("整理してほしい曲がありません", 404);
+  const temp = await tempList(c, ids);
+  let target;
+  if (q.to === "music") target = temp ? (q.app === "intent" ? intentUrl(musicUrl(temp)) : musicUrl(temp)) : watchVideosUrl(ids);
+  else target = temp ? (q.app === "intent" ? intentUrl(youtubeUrl(temp), YT_PACKAGE) : youtubeUrl(temp)) : watchVideosUrl(ids);
+  if (wantsJson(q)) return json({ name: g.name, videos: ids, temporary_list: temp?.list ?? null, open_url: target });
+  return redirect(target);
+}
+
+/**
+ * GET /make?v=<動画ID>,<動画ID>,…&to=music|youtube 選んだ曲（管理している曲だけ・50曲まで・選んだ順）の一時リストを開く。
+ * app=intent で Android のアプリを指定、format=json で URL だけを返す（画面の「リンクを作る」）。
+ */
+export async function makeRoute(c) {
+  const q = query(c);
+  const { managed } = c.get("data");
+  const ids = [...new Set(String(q.v || "").split(",").map((s) => s.trim()).filter(Boolean))];
+  if (ids.length === 0) return wantsJson(q) ? json({ error: "曲を選んでください" }, 400) : text("曲を選んでください", 400);
+  if (ids.length > MAX_VIDEOS) {
+    const error = `一度に開けるのは ${MAX_VIDEOS} 曲までです`;
+    return wantsJson(q) ? json({ error }, 400) : text(error, 400);
+  }
+  const unknown = ids.filter((id) => !managed.has(id));
+  if (unknown.length) {
+    const error = `管理していない曲が含まれています: ${unknown.slice(0, 5).join(", ")}`;
+    return wantsJson(q) ? json({ error }, 400) : text(error, 400);
+  }
+  const temp = await tempList(c, ids);
+  const music = temp ? musicUrl(temp, q.open) : null;
+  const youtube = temp ? youtubeUrl(temp) : null;
+  const fallback = watchVideosUrl(ids);
+  let target;
+  if (q.to === "youtube") target = youtube ? (q.app === "intent" ? intentUrl(youtube, YT_PACKAGE) : youtube) : fallback;
+  else target = music ? (q.app === "intent" ? intentUrl(music) : music) : fallback;
+  if (wantsJson(q)) {
+    return json({ videos: ids, temporary_list: temp?.list ?? null, music_url: music, youtube_url: youtube, fallback_url: fallback, open_url: target });
+  }
+  return redirect(target);
+}
+
+/** GET /api/catalog 「再生リスト」画面で検索する、管理している曲の一覧 */
+export function catalogRoute(c) {
+  const { catalog } = c.get("data");
+  // 中身はデプロイごとに変わるので、ブラウザには覚えさせない（ログインした人だけのデータなので private）
+  return new Response(JSON.stringify(catalog), {
+    headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "private, no-cache" },
+  });
+}
+
+// ---- API -------------------------------------------------------------------------------
+
+/** POST /api/decide {target, video, action} 画面のボタンから（action: add / misc / reject / none） */
+export async function decideRoute(c) {
+  const log = c.get("decisions");
+  if (!log) return json({ error: "決定の保存先（D1）が使えません" }, 503);
+  const { sug, sugIndex, handIndex } = c.get("data");
+  // ほかのサイトから送らせない（同じオリジンの画面からの JSON だけを受け付ける）
+  if (c.req.header("Origin") !== new URL(c.req.url).origin) return json({ error: "送信元が違います" }, 403);
+  if (!String(c.req.header("Content-Type") || "").startsWith("application/json")) {
+    return json({ error: "JSON で送ってください" }, 415);
+  }
+  const body = await c.req.json().catch(() => null);
+  const { target, video, action, dest } = body || {};
+  if (!ACTIONS.includes(action)) return json({ error: "action は add / misc / other / skip / reject / none のどれかです" }, 400);
+  if (action === "misc" && !(sug.misc && sug.misc.id)) return json({ error: "「その他の曲」の再生リストがありません" }, 400);
+  // 「別の再生リストに追加」：追加先は、同期が書き出した管理対象の再生リスト（destinations）のどれか。提案先そのものは選べない
+  const destPl = action === "other" ? (sug.destinations || []).find((d) => d.id === dest && d.id !== target) : null;
+  if (action === "other" && !destPl) return json({ error: "追加先の再生リストが正しくありません" }, 400);
+  // 今の提案に含まれている曲と提案先だけを受け付ける。「管理しない」（skip）と、それの取り消し（none）は、
+  // 手動で追加してほしい曲にも使える。今どこかの再生リストに入っている提案の曲は「管理しない」にできない
+  const sg = sugIndex.get(String(target || ""));
+  const hg = handIndex.get(String(target || ""));
+  const fromSug = sg?.items.get(String(video || ""));
+  const fromHand = ["skip", "none"].includes(action) ? hg?.items.get(String(video || "")) : undefined;
+  if (action === "skip" && fromSug && (fromSug.in || []).length && !fromHand) {
+    return json({ error: "今入っている再生リストがある曲は「管理しない」にできません（却下を選んでください）" }, 400);
+  }
+  const it = action === "skip" && fromSug && (fromSug.in || []).length ? fromHand : fromSug || fromHand;
+  const g = fromSug && it === fromSug ? sg : hg;
+  if (!it) return json({ error: "この曲は今の提案にありません（ページを読み込み直してください）" }, 404);
+  const r = await log.decide(target, video, action, {
+    target_name: g.group.name, title: it.title ?? null, channel: it.channel ?? null, by: c.get("email") || null,
+    ...(destPl ? { dest: destPl.id, dest_name: destPl.name } : {}),
+  });
+  if (!r.ok) return json({ error: r.error, record: r.record ?? null, label: stateLabel(r.record) }, r.status);
+  return json({ record: r.record, label: stateLabel(r.record) });
+}
+
+/** GET /api/sync/decisions 毎日の同期が決定を読む（同期用のサービストークンだけ。middleware で確認） */
+export async function syncDecisionsRoute(c) {
+  const log = c.get("decisions");
+  if (!log) return json({ error: "決定の保存先（D1）が使えません" }, 503);
+  return json({ version: 1, decisions: await log.list() });
+}
+
+/**
+ * POST /api/review/channel {channel, action: watch|keep|none, tier, entry}
+ * 要確認のチャンネル（ignore_channels に自動で入れたもの）を、監視対象にする（3分類の項目へ）か、確認済みにする。
+ * 次の同期が config.yaml に反映する。
+ */
+export async function reviewChannelRoute(c) {
+  const log = c.get("decisions");
+  if (!log) return json({ error: "決定の保存先（D1）が使えません" }, 503);
+  if (c.req.header("Origin") !== new URL(c.req.url).origin) return json({ error: "送信元が違います" }, 403);
+  if (!String(c.req.header("Content-Type") || "").startsWith("application/json")) {
+    return json({ error: "JSON で送ってください" }, 415);
+  }
+  const body = (await c.req.json().catch(() => null)) || {};
+  const { review } = c.get("data");
+  // 今の要確認の一覧にあるチャンネルだけを受け付ける
+  const item = (review.items || []).find((it) => it.kind === "channel" && it.id === body.channel);
+  if (!item) return json({ error: "このチャンネルは今の要確認の一覧にありません（ページを読み込み直してください）" }, 404);
+  const r = await log.decideChannel(item.id, body.action, {
+    name: item.name || null, tier: body.tier, entry: body.entry, by: c.get("email") || null,
+  });
+  if (!r.ok) return json({ error: r.error, record: r.record ?? null }, r.status);
+  return json({ record: r.record, label: stateLabel(r.record) });
+}
+
+/** POST /api/promotion 昇格を承認・却下する {name, action: approve|reject|none}（却下は次の同期で songs から外し、promotion.ignore に足す） */
+export async function promotionRoute(c) {
+  const log = c.get("decisions");
+  if (!log) return json({ error: "決定の保存先（D1）が使えません" }, 503);
+  if (c.req.header("Origin") !== new URL(c.req.url).origin) return json({ error: "送信元が違います" }, 403);
+  if (!String(c.req.header("Content-Type") || "").startsWith("application/json")) {
+    return json({ error: "JSON で送ってください" }, 415);
+  }
+  const body = (await c.req.json().catch(() => null)) || {};
+  const p = (c.get("data").sug.promotions || []).find((x) => x.name === body.name);
+  if (!p) return json({ error: "この曲は今の昇格の一覧にありません（ページを読み込み直してください）" }, 404);
+  const r = await log.decidePromotion(p.name, body.action, { playlist: p.playlist_id || null, by: c.get("email") || null });
+  if (!r.ok) return json({ error: r.error, record: r.record ?? null }, r.status);
+  return json({ record: r.record, label: stateLabel(r.record) });
+}
+
+/** POST /api/review/skip 要確認の「管理しない曲」（記録から外した曲）を確認済みにする {video, action: ok|none} */
+export async function reviewSkipRoute(c) {
+  const log = c.get("decisions");
+  if (!log) return json({ error: "決定の保存先（D1）が使えません" }, 503);
+  if (c.req.header("Origin") !== new URL(c.req.url).origin) return json({ error: "送信元が違います" }, 403);
+  if (!String(c.req.header("Content-Type") || "").startsWith("application/json")) {
+    return json({ error: "JSON で送ってください" }, 415);
+  }
+  const body = (await c.req.json().catch(() => null)) || {};
+  const { review } = c.get("data");
+  // 今の要確認の一覧にある、記録から外した曲だけを受け付ける（両方に入っている曲は、どちらかから消せば一覧から消える）
+  const item = (review.items || []).find((it) => it.kind === "skip" && it.state === "released" && it.id === body.video);
+  if (!item) return json({ error: "この曲は今の要確認の一覧にありません（ページを読み込み直してください）" }, 404);
+  const r = await log.decideSkipReview(item.id, body.action, { title: item.name || null, by: c.get("email") || null });
+  if (!r.ok) return json({ error: r.error, record: r.record ?? null }, r.status);
+  return json({ record: r.record, label: stateLabel(r.record) });
+}
+
+/** POST /api/sync/ack 毎日の同期が反映結果を返す {results: [...]} */
+export async function syncAckRoute(c) {
+  const log = c.get("decisions");
+  if (!log) return json({ error: "決定の保存先（D1）が使えません" }, 503);
+  const body = await c.req.json().catch(() => null);
+  if (!body || !Array.isArray(body.results)) return json({ error: "results がありません" }, 400);
+  return json({ acknowledged: await log.ack(body.results) });
+}
