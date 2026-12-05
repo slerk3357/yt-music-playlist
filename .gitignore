@@ -6,3 +6,15 @@ config.draft.yaml
 .env
 .env.*
 .venv/
+
+# ミックスAPI（Void / Cloudflare Workers）
+node_modules/
+dist/
+.void/
+src/generated/
+.void-wrangler.jsonc
+.cloudflare/
+.wrangler/
+
+# uv が手元で作るロックファイル（GitHub Actions は requirements.txt を使う）
+uv.lock

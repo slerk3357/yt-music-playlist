@@ -9,7 +9,7 @@ root=$(git rev-parse --show-toplevel)
 py="$root/.venv/bin/python"
 [ -x "$py" ] || py=$(command -v python3 || command -v python)
 if [ -z "$py" ] || ! "$py" -c "import ruamel.yaml" 2>/dev/null; then
-  echo "pre-commit: Python または依存ライブラリが見つかりません（pip install -r requirements.txt）" >&2
+  echo "pre-commit: Python または依存ライブラリが見つかりません（uv sync か pip install -r requirements.txt）" >&2
   exit 1
 fi
 

@@ -10,11 +10,11 @@ import { readdirSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { Hono } from "hono";
-import { buildData } from "../src/app.js";
-import { accessMiddleware } from "../src/middleware.js";
+import { buildData } from "../../src/app.js";
+import { accessMiddleware } from "../../src/middleware.js";
 
-const ROUTES = fileURLToPath(new URL("../routes/", import.meta.url));
-const PAGES = fileURLToPath(new URL("../pages/", import.meta.url));
+const ROUTES = fileURLToPath(new URL("../../routes/", import.meta.url));
+const PAGES = fileURLToPath(new URL("../../pages/", import.meta.url));
 const METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE"];
 
 function files(dir) {

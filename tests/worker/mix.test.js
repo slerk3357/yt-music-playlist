@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   clampCount, intentUrl, musicUrl, parseWatchRedirect, pickMix, safeEqual, sample, watchVideosUrl,
-} from "../src/mix.js";
+} from "../../src/mix.js";
 import { PAGE_TABLE, ROUTE_TABLE, createHandler } from "./harness.js";
 
 // 決まった順に値を返す乱数
@@ -156,7 +156,7 @@ test("メニューに各ミックスへのリンクがある", async () => {
 
 
 test("ビルド時の組み込み（embed-data.mjs）：data/mix/ がなければ空のデータ", async () => {
-  const { embedData } = await import("../embed-data.mjs");
+  const { embedData } = await import("../../embed-data.mjs");
   const out = embedData({ quiet: true });
   for (const k of ["index.json", "suggestions.json", "review.json"]) assert.ok(out[k] && out[k].version === 1, k);
 });
@@ -224,7 +224,7 @@ test("提案を一時リストで開く（50曲ずつ。既定は YouTube Music�
 });
 
 // ---- 追加・却下の決定（Durable Object の代わりに Map を使う） ----
-import { DecisionLog, memoryRepo, stateLabel } from "../src/decisions.js";
+import { DecisionLog, memoryRepo, stateLabel } from "../../src/decisions.js";
 
 function fakeNamespace() {
   const repo = memoryRepo();
@@ -493,7 +493,7 @@ test("選んだ曲の一時リスト（/make）：管理している曲だけ・
 });
 
 test("一時リストを作る画面の検索：語の AND・再生リスト・チャンネルで絞り込み、上限までまとめて追加", async () => {
-  const { addAll, search, shuffle, MAX_SELECTED } = await import("../src/builder.ts");
+  const { addAll, search, shuffle, MAX_SELECTED } = await import("../../src/builder.ts");
   const catalog = {
     generatedAt: null,
     playlists: [{ name: "夜の曲", kind: "song", count: 2 }, { name: "Aチャンネル", kind: "channel", count: 2 }],
@@ -631,7 +631,7 @@ test("実行レポート：日時の名前のファイルを新しい順に組�
   const { mkdtempSync, mkdirSync, writeFileSync, rmSync } = await import("node:fs");
   const { tmpdir } = await import("node:os");
   const { join } = await import("node:path");
-  const { collectReports } = await import("../embed-data.mjs");
+  const { collectReports } = await import("../../embed-data.mjs");
   const root = mkdtempSync(join(tmpdir(), "rep-"));
   try {
     mkdirSync(join(root, "2026", "12"), { recursive: true });
@@ -768,7 +768,7 @@ test("要確認：管理しない曲の食い違い（両方に入っている�
 
 
 test("再生リスト：追加日・公開日・再生回数で並べ替える（分からない曲は最後）", async () => {
-  const { sortHits, addedOf } = await import("../src/builder.ts");
+  const { sortHits, addedOf } = await import("../../src/builder.ts");
   const catalog = {
     generatedAt: null, playlists: [{ name: "P0", kind: "misc", count: 3 }, { name: "P1", kind: "misc", count: 2 }], channels: ["A"],
     videos: [
@@ -837,8 +837,8 @@ test("昇格した曲：一覧と却下（作成済みの再生リストは削�
 
 
 test("管理しない記録から外れた曲は、また決められる（提案・手動で追加の一時リストに戻る）", async () => {
-  const { undecided, handPending } = await import("../src/views.ts");
-  const { stateLabel } = await import("../src/decisions.js");
+  const { undecided, handPending } = await import("../../src/views.ts");
+  const { stateLabel } = await import("../../src/decisions.js");
   const g = { name: "G", id: "PLg", items: [{ id: VID(1) }, { id: VID(2) }] };
   const rec = (id, result) => ({ target: "PLg", video: id, action: "skip", applied_at: "x", result });
   const d = new Map([[`PLg:${VID(1)}`, rec(VID(1), "recorded")], [`PLg:${VID(2)}`, rec(VID(2), "released")]]);

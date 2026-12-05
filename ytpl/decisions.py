@@ -1,6 +1,6 @@
 """追加の提案に対する決定（Worker の画面で選んだ「追加」「却下」）の取得と、反映結果の送信。
 
-Worker（worker/）の D1 データベースに保存された決定を、毎日の同期の最初に読み、
+Worker（ミックスAPI）の D1 データベースに保存された決定を、毎日の同期の最初に読み、
 「追加」は再生リストに入れ、「却下」はその提案先に二度と提案しない。結果は Worker に返す（ack）。
 
 認証は二重。
@@ -14,7 +14,7 @@ Worker が使えないとき（設定していない・つながらない）は�
 
 環境変数
   CF_ACCESS_CLIENT_ID / CF_ACCESS_CLIENT_SECRET  同期用のサービストークン（GitHub の Secrets）
-  MIX_WORKER_URL  Worker の URL。なければ worker/deployment.json の "url"（デプロイのワークフローが書いて commit する）
+  MIX_WORKER_URL  Worker の URL。なければ deployment.json の "url"（デプロイのワークフローが書いて commit する）
 """
 from __future__ import annotations
 
@@ -43,18 +43,23 @@ class RemoteError(Exception):
     pass
 
 
-DEPLOYMENT_FILE = Path("worker/deployment.json")
+DEPLOYMENT_FILE = Path("deployment.json")
+OLD_DEPLOYMENT_FILE = Path("worker/deployment.json")   # 以前の配置（次のデプロイでルートへ移る）
 
 
 def worker_url(path: Path = DEPLOYMENT_FILE) -> str:
-    """Worker の URL。環境変数 MIX_WORKER_URL、なければデプロイのワークフローが書いた worker/deployment.json。"""
+    """Worker の URL。環境変数 MIX_WORKER_URL、なければデプロイのワークフローが書いた deployment.json。"""
     url = os.environ.get("MIX_WORKER_URL", "").strip()
     if url:
         return url
-    try:
-        return str((json.loads(path.read_text(encoding="utf-8")) or {}).get("url") or "").strip()
-    except (OSError, ValueError):
-        return ""
+    for p in (path, OLD_DEPLOYMENT_FILE) if path == DEPLOYMENT_FILE else (path,):
+        try:
+            got = str((json.loads(p.read_text(encoding="utf-8")) or {}).get("url") or "").strip()
+        except (OSError, ValueError):
+            continue
+        if got:
+            return got
+    return ""
 
 
 class Remote:

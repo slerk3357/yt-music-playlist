@@ -10,7 +10,7 @@
     "build": "vite build",
     "deploy": "void deploy",
     "db:generate": "void db generate",
-    "test": "node --test test/*.test.js",
+    "test": "node --test tests/worker/*.test.js",
     "typecheck": "tsc --noEmit -p ."
   },
   "devDependencies": {

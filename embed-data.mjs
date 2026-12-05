@@ -9,7 +9,7 @@ const MAX_REPORTS = 120;
 const MAX_REPORT_BYTES = 1_500_000;
 
 /** 組み込むレポートの一覧 [{id, kind, at, title, body}]（新しい順）。 */
-export function collectReports(root = fileURLToPath(new URL('../reports/', import.meta.url))) {
+export function collectReports(root = fileURLToPath(new URL('./reports/', import.meta.url))) {
   if (!existsSync(root)) return [];
   const files = [];
   for (const y of readdirSync(root).filter((d) => /^\d{4}$/.test(d))) {
@@ -44,7 +44,7 @@ export function embedData({ quiet = false } = {}) {
   mkdirSync(dir, { recursive: true });
   const out = {};
   for (const [name, file, empty] of FILES) {
-    const src = new URL(`../data/mix/${name}`, import.meta.url);
+    const src = new URL(`./data/mix/${name}`, import.meta.url);
     let text = JSON.stringify(empty);
     if (existsSync(src)) {
       text = readFileSync(src, 'utf8');

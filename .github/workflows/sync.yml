@@ -59,7 +59,7 @@ jobs:
           YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
           YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
           # 追加の提案の決定（ミックスAPIの画面で選んだもの）を Worker から読む（サービストークン＋GitHub の OIDC）。
-          # Worker の URL は deploy-worker が書く worker/deployment.json。別の URL を使うときだけ Variable で指定
+          # Worker の URL は deploy-worker が書く deployment.json。別の URL を使うときだけ Variable で指定
           CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
           CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
           MIX_WORKER_URL: ${{ vars.MIX_WORKER_URL }}

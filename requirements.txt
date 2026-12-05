@@ -3,6 +3,7 @@
 # by the following command:
 #
 #    pip-compile --allow-unsafe --generate-hashes --output-file=requirements.txt --strip-extras requirements.in
+#  （今は pyproject.toml から作る: uv pip compile pyproject.toml --generate-hashes --python-version 3.12 -o requirements.txt）
 #
 certifi==2026.11.20 \
     --hash=sha256:7422df25243767b9877031a2248cb14d09ddac9beee846f4cef3d5c9191d488f \

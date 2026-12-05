@@ -1,13 +1,29 @@
 name: deploy-worker
 
-# ミックスAPI（worker/、Void）を Cloudflare にデプロイする。
+# ミックスAPI（リポジトリのルートの Void アプリ）を Cloudflare にデプロイする。
 # - Worker のコードや索引（data/mix/）を変えたとき
 # - 毎日の同期（playlist-sync）が終わったとき（同期の commit は GITHUB_TOKEN なので push では動かないため）
 # - 手動
 on:
   push:
     branches: [main]
-    paths: ["worker/**", "data/mix/**", ".github/workflows/deploy-worker.yml"]
+    paths:
+      - "src/**"
+      - "pages/**"
+      - "routes/**"
+      - "middleware/**"
+      - "db/**"
+      - "public/**"
+      - "package.json"
+      - "package-lock.json"
+      - "*.config.ts"
+      - "tsconfig.json"
+      - "env.ts"
+      - "domain.*"
+      - "embed-data.mjs"
+      - "scripts/cloudflare.mjs"
+      - "data/mix/**"
+      - ".github/workflows/deploy-worker.yml"
   workflow_run:
     workflows: [playlist-sync]
     types: [completed]
@@ -37,7 +53,16 @@ jobs:
         with:
           node-version: "24"
           cache: npm
-          cache-dependency-path: worker/package-lock.json
+          cache-dependency-path: package-lock.json
+      # 以前の配置（worker/ の下）のデプロイ状態を、ルートへ移す。void.lock.json には作った D1 などの ID が入っているため、
+      # 移さないと新しく作り直してしまう
+      - name: move deploy state from worker/
+        run: |
+          moved=""
+          for f in void.lock.json deployment.json; do
+            if [ -f "worker/$f" ] && [ ! -f "$f" ]; then git mv "worker/$f" "$f"; moved="$moved $f"; fi
+          done
+          if [ -n "$moved" ]; then echo "::notice::worker/ から移しました:$moved"; fi
       - name: check secrets
         id: secrets
         env:
@@ -52,14 +77,11 @@ jobs:
           fi
       - run: npm ci
         if: steps.secrets.outputs.ok == 'true'
-        working-directory: worker
       - run: npm test && npm run typecheck
         if: steps.secrets.outputs.ok == 'true'
-        working-directory: worker
-      # Cloudflare 側の自動設定（worker/scripts/cloudflare.mjs）
+      # Cloudflare 側の自動設定（scripts/cloudflare.mjs）
       - name: prepare (Cloudflare)
         if: steps.secrets.outputs.ok == 'true'
-        working-directory: worker
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -72,19 +94,17 @@ jobs:
         run: node scripts/cloudflare.mjs prepare
       - name: void deploy
         if: steps.secrets.outputs.ok == 'true'
-        working-directory: worker
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           # Access の内側の Worker の起動確認（readiness）に使う。同期用と同じサービストークン
           CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
           CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
-          # 独自ドメイン（void.config.ts が読む。worker/domain.mjs）
+          # 独自ドメイン（void.config.ts が読む。domain.mjs）
           MIX_DOMAIN: ${{ vars.MIX_DOMAIN }}
           MIX_WORKERS_DEV: ${{ vars.MIX_WORKERS_DEV }}
         run: npx --no-install void deploy --platform cloudflare
       - name: finish (Cloudflare)
         if: steps.secrets.outputs.ok == 'true'
-        working-directory: worker
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           ALLOWED_EMAILS: ${{ vars.ALLOWED_EMAILS }}
@@ -93,15 +113,15 @@ jobs:
           MIX_DOMAIN: ${{ vars.MIX_DOMAIN }}
           MIX_WORKERS_DEV: ${{ vars.MIX_WORKERS_DEV }}
         # Access（ログイン・同期用のサービストークン）、Worker のシークレット（ALLOWED_EMAILS・SYNC_CLIENT_ID・
-        # ALLOWED_REPOSITORY(_ID)）、Worker の URL（worker/deployment.json）
+        # ALLOWED_REPOSITORY(_ID)）、Worker の URL（deployment.json）
         run: node scripts/cloudflare.mjs finish
       - name: commit void.lock.json / deployment.json
         if: steps.secrets.outputs.ok == 'true'
         run: |
-          if [ -n "$(git status --porcelain -- worker/void.lock.json worker/deployment.json)" ]; then
+          if [ -n "$(git status --porcelain -- void.lock.json deployment.json worker/)" ]; then
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git add worker/void.lock.json worker/deployment.json
+            git add -A -- void.lock.json deployment.json worker/
             git commit -m "Worker のデプロイ状態（void.lock.json・deployment.json）を更新"
             git push
           fi

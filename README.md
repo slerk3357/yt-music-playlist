@@ -124,11 +124,11 @@ Google Cloud の OAuth 設定の代わりに、Google Apps Script で「YouTube 
 ### 5. 設定ファイル
 今の再生リストから下書きを作れます。Actions →「playlist-tools」→「Run workflow」で、command に `draft_config` を選んで実行すると、`config.draft.yaml` ができます。実行結果の画面の **Artifacts**（`config-draft`）からダウンロードできます（7日で消えます。サマリーにも表示されます）。下書きはリポジトリにはコミットしません。YouTube を読み書きするコマンドは、Apps Script の認証のため GitHub Actions の中でだけ動きます。
 
-手元では、整合性の確認と整形だけを行います。
+手元では、整合性の確認と整形だけを行います。Python は [uv](https://docs.astral.sh/uv/) で動かします（初回に `.venv` を作って依存を入れます。以下の `python -m …` は `uv run python -m …` に読み替えてください）。
 ```bash
-python3 -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt
+uv run python -m ytpl.check
 ```
+uv を使わないときは `python3 -m venv .venv && source .venv/bin/activate && pip install -r requirements.txt`。
 文字列はすべてダブルクオートで囲む決まりです（下書きは囲んだ状態で出力されます）。`config.draft.yaml` と `config.example.yaml`、[docs/config.md](docs/config.md) を見比べながら、`config.yaml` を作ってコミットします。特に以下を確認してください。
 - 各チャンネルの `channels`：TOPIC・サブチャンネルを候補コメントから追加（`name` も書く）
 - `specials`：下書きは「中身のチャンネルが少ない再生リスト」を、主なチャンネルの特別再生リストとして仮に置いています。どの人の項目に置くか（例：「作曲者B×歌い手A」は歌い手Aの項目に置き `published_by` に作曲者Bを書く）と、条件を見直してください
@@ -144,7 +144,7 @@ git config core.hooksPath .githooks   # 以後、config.yaml をコミットす�
 ### 6. 試運転 → 本番
 1. Actions →「playlist-sync」→「Run workflow」（dry_run にチェック）を実行し、サマリーで追加予定を確認
 2. 問題なければ dry_run を外して実行。初回は既存曲の取り込みが多いため、1日約170件ずつ数日かけて追加されます
-3. 同期が終わると「deploy-worker」が自動で動き、ミックスAPIがデプロイされます。サマリーと `worker/deployment.json` に URL（`https://yt-music-playlist-mix.<サブドメイン>.workers.dev`）が出ます
+3. 同期が終わると「deploy-worker」が自動で動き、ミックスAPIがデプロイされます。サマリーと `deployment.json` に URL（`https://yt-music-playlist-mix.<サブドメイン>.workers.dev`）が出ます
 4. スマホでその URL を開き、**Cloudflare アカウント**でログインして、ホーム画面に追加します
 5. 以降は毎日自動で動きます
 
@@ -197,20 +197,20 @@ git config core.hooksPath .githooks   # 以後、config.yaml をコミットす�
 
 **しくみ**
 1. 毎日の同期が、ミックス用の索引 `data/mix/index.json`（と追加の提案・要確認の一覧）を非公開リポジトリに書き出します。
-2. 同期が終わると、GitHub Actions の「deploy-worker」が Worker（`worker/`、[Void](https://void.cloud/) フレームワーク）をビルドし、索引を組み込んで `void deploy` で Cloudflare にデプロイします。`worker/` や `data/mix/` を push したときと、手動実行でも動きます。
+2. 同期が終わると、GitHub Actions の「deploy-worker」が Worker（リポジトリのルート、[Void](https://void.cloud/) フレームワーク）をビルドし、索引を組み込んで `void deploy` で Cloudflare にデプロイします。ミックスAPI のコード（`src/` `pages/` など）や `data/mix/` を push したときと、手動実行でも動きます。以前の配置（`worker/` の下）でデプロイしていた場合、`worker/void.lock.json`・`worker/deployment.json` は次のデプロイが自動でルートへ移して commit します（D1 などを作り直さないため）。
 3. リンクを開くと、選んだ曲で `watch_videos` を呼んで一時リスト（`TLGG…`）を作り、`music.youtube.com` へ HTTP 302 でリダイレクトします。
 4. 画面は React（Void の pages、[shadcn/ui](https://ui.shadcn.com/) ＋ Tailwind CSS）で、端末のダークモードに合わせます。
 5. Worker は Cloudflare Access で保護し、**この Cloudflare アカウントのメンバー**が Cloudflare アカウントでログインしたときだけ使えます。Worker 側でも、Access が付ける JWT（`Cf-Access-Jwt-Assertion`）の署名・宛先・期限を確かめ、認証されていないリクエストは拒否します（`ALLOWED_EMAILS` があれば、そのアドレスにも限ります）。
-6. 「追加の提案」で選んだ決定は、Void が用意する D1 データベース（`worker/db/schema.ts`）に保存されます。毎日の同期は、サービストークンと GitHub の OIDC トークンを付けて Worker の同期用 API（`/api/sync/…`）から読みます。
+6. 「追加の提案」で選んだ決定は、Void が用意する D1 データベース（`db/schema.ts`）に保存されます。毎日の同期は、サービストークンと GitHub の OIDC トークンを付けて Worker の同期用 API（`/api/sync/…`）から読みます。
 
 ### セットアップ
 
-「セットアップ」の 3.・4. で済んでいます。デプロイのたびに「deploy-worker」が次を自動で行います（`worker/scripts/cloudflare.mjs`）。
-- `void deploy`：Worker `yt-music-playlist-mix` と D1 データベースを作り（初回）、マイグレーションを適用してデプロイ。作ったものの ID は `worker/void.lock.json` に書かれ、自動で commit されます（**このファイルは消さないでください**。消すと次のデプロイで別のデータベースが作られます）
+「セットアップ」の 3.・4. で済んでいます。デプロイのたびに「deploy-worker」が次を自動で行います（`scripts/cloudflare.mjs`）。
+- `void deploy`：Worker `yt-music-playlist-mix` と D1 データベースを作り（初回）、マイグレーションを適用してデプロイ。作ったものの ID は `void.lock.json` に書かれ、自動で commit されます（**このファイルは消さないでください**。消すと次のデプロイで別のデータベースが作られます）
 - Access（Worker 全体。`/api/sync/` も含む）：ログイン（この Cloudflare アカウントのメンバー、セッション30日）と、同期用のサービストークン（Service Auth）。ログインしていないリクエストがログイン画面に送られることも、デプロイのたびに確かめます
 - Worker のシークレット：`SYNC_CLIENT_ID`（同期用のサービストークン）、`ALLOWED_REPOSITORY`・`ALLOWED_REPOSITORY_ID`（同期用 API を呼べるリポジトリ。この非公開リポジトリ）、`ACCESS_AUD`・`ACCESS_TEAM_DOMAIN`（Access の JWT の確認用）、（あれば）`ALLOWED_EMAILS`
 - デプロイ後の起動確認：同期用のサービストークンで Access を通ります
-- Worker の URL を `worker/deployment.json` に書いて commit（毎日の同期が読む。別の URL を使うときは Variable `MIX_WORKER_URL`）
+- Worker の URL を `deployment.json` に書いて commit（毎日の同期が読む。別の URL を使うときは Variable `MIX_WORKER_URL`）
 
 **独自ドメインを使うとき**
 1. ドメインが Cloudflare に登録してある（ネームサーバーが Cloudflare の）ゾーンであることを確かめます。
@@ -218,11 +218,11 @@ git config core.hooksPath .githooks   # 以後、config.yaml をコミットす�
 3. GitHub の Variable `MIX_DOMAIN` にドメイン（例 `mix.example.com`。`https://` やパスは付けない）を登録します。workers.dev の URL を閉じるなら、Variable `MIX_WORKERS_DEV` を `false` にします。
 4. Actions →「deploy-worker」を手動で実行します。Worker にそのドメインが付き（DNS レコードと証明書は Cloudflare が自動で作る）、次が自動でそろいます。
    - Access：Worker 単位で守っているので、独自ドメインも同じログインの対象になります
-   - 毎日の同期が使う URL（`worker/deployment.json`）と、デプロイ後の「ログイン画面に送られるか」の確認先
+   - 毎日の同期が使う URL（`deployment.json`）と、デプロイ後の「ログイン画面に送られるか」の確認先
    - workers.dev を閉じた場合の起動確認（Access の認証情報を独自ドメインに送る `CF_ACCESS_READINESS_ORIGIN`）
 5. スマホで独自ドメインの URL を開き、ログインし直してホーム画面に追加し直します（ログインはドメインごとです）。
 
-実際のドメイン名は GitHub の Variable にだけ書き、公開リポジトリのコードには書きません（`worker/domain.mjs` が読む）。
+実際のドメイン名は GitHub の Variable にだけ書き、公開リポジトリのコードには書きません（`domain.mjs` が読む）。
 
 **以前の Worker（`yt-music-mix`、Workers Builds で自動ビルド）から移るとき**
 1. 「セットアップ」の 3.・4. を済ませ、Actions →「deploy-worker」→「Run workflow」で新しい Worker を作ります。
@@ -237,7 +237,7 @@ git config core.hooksPath .githooks   # 以後、config.yaml をコミットす�
 - **非公式の仕組み:** `watch_videos` は YouTube の公式APIではないので、仕様が変わると動かなくなる可能性があります。一時リストを作れなかったときは、`watch_videos` の URL を直接開きます（YouTube のアプリかブラウザで再生されます）。
 - **再生できない曲:** YouTube Music で再生できない動画は、リストの中でグレー表示になるか、飛ばされます。
 - **索引の反映:** 毎日の同期のあと、「deploy-worker」が終わる（数分）と新しい曲が選ばれるようになります。メニューに索引の日時が出ます。
-- **手元での確認:** Node.js 24.22 以上で `cd worker && npm ci && npm test && npm run typecheck`。`npm run dev` で手元のサーバーが立ちます（Access がないので、画面はすべて 403 になります）。決定の保存先の形（`worker/db/schema.ts`）を変えたら `npm run db:generate` でマイグレーションを作って commit します。
+- **手元での確認:** Node.js 24.22 以上で `npm ci && npm test && npm run typecheck`。`npm run dev` で手元のサーバーが立ちます（Access がないので、画面はすべて 403 になります）。決定の保存先の形（`db/schema.ts`）を変えたら `npm run db:generate` でマイグレーションを作って commit します。
 
 ## バックアップと復元
 `data/playlists/*.yaml` の各曲には `status` が付きます。
@@ -281,9 +281,7 @@ Google Cloud の OAuth 同意画面を「本番環境」に公開できる場合
 3. 「クライアント」→ 種類「デスクトップアプリ」で作成し、JSONをダウンロード
 4. 手元で次を実行し、ブラウザで再生リストを持っているチャンネルを選んで許可
    ```bash
-   python3 -m venv .venv && source .venv/bin/activate
-   pip install -r requirements.txt && pip install google-auth-oauthlib
-   python scripts/get_token.py client_secret_xxx.json
+   uv run --group token python scripts/get_token.py client_secret_xxx.json
    ```
 5. 表示された `YT_CLIENT_ID` `YT_CLIENT_SECRET` `YT_REFRESH_TOKEN` を Secrets に登録（`YT_TOKEN_URL` は登録しない）。この方式なら、手元でも `export` して `python -m ytpl.pull_config` などを実行できます
 
@@ -295,7 +293,7 @@ Google Cloud の OAuth 同意画面を「本番環境」に公開できる場合
 - **追加の提案の決定:** Worker は「今の提案にある曲と提案先」だけを受け付け、同期側でも、その曲がその提案先の確認候補かを確かめてから追加します。どちらかの記録が改ざんされても、提案になかった曲は入りません。「別の再生リストへ追加」の追加先も、管理している再生リスト（未仕分け・却下・管理外を除く）だけを受け付けます。
 - **YouTube の認証:** Apps Script は、GitHub の公開鍵で OIDC トークンの署名を確かめ、発行元・宛先・期限・使い回し・リポジトリ（とID）・main ブランチ・ワークフロー（`sync.yml` と `tools.yml`）・GitHub のランナーかを照合してから、YouTube のトークンを返します。
 - **Worker の認証:** 画面と「追加」「却下」の送信は、Cloudflare Access でログインしたこの Cloudflare アカウントのメンバー（`ALLOWED_EMAILS` があればそのアドレス）だけが使えます。同期用 API は、Access を通った同期用のサービストークン（`SYNC_CLIENT_ID`）であることに加えて、Apps Script と同じく GitHub の OIDC トークンで確かめ、この非公開リポジトリ（とID）の main ブランチの `sync.yml` からの呼び出しだけを受け付けます（使い回しは D1 に記録して拒否）。認証されていないリクエストは Access が Worker に届く前に止めるので、Worker のリクエスト数を使い切らせる攻撃も受けにくくなっています。合言葉のような独自の鍵は使いません。
-- **依存の固定:** GitHub Actions はコミットの SHA で、Python のパッケージはバージョンとハッシュで固定しています（`requirements.in` を変えたら `pip-compile` で `requirements.txt` を作り直す）。Worker の npm パッケージは `package-lock.json` で固定しています。Actions の権限はジョブごとに最小にしています。
+- **依存の固定:** GitHub Actions はコミットの SHA で、Python のパッケージはバージョンとハッシュで固定しています（依存は `pyproject.toml`。変えたら `uv pip compile pyproject.toml --generate-hashes --python-version 3.12 -o requirements.txt` で `requirements.txt` を作り直す）。Worker の npm パッケージは `package-lock.json` で固定しています。Actions の権限はジョブごとに最小にしています。
 
 ### 設定しておくこと（非公開リポジトリ・各サービス）
 1. **二段階認証:** Google（YouTube のアカウント）、GitHub、Cloudflare のすべてで有効にします。どれか1つでも乗っ取られると、ここにある対策はすべて迂回されます。
@@ -306,11 +304,22 @@ Google Cloud の OAuth 同意画面を「本番環境」に公開できる場合
 
 ## 開発
 ```bash
-python3 -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt && pip install pytest
-pytest -q                     # 偽APIを使ったテスト
+uv run --group dev pytest -q  # 偽APIを使ったテスト（Python）
 node --test gas/test/*.test.mjs   # Apps Script の OIDC 検証のテスト
-(cd worker && npm ci && npm test && npm run typecheck)   # ミックスAPI（Node.js 24.22 以上）
-python -m ytpl.check          # config.yaml の整合性チェック（--fix で整形も）
-python -m ytpl.sync --dry-run # 手元で試す（自前の OAuth クライアントの環境変数が必要。Apps Script の方式では Actions の dry_run を使う）
+npm ci && npm test && npm run typecheck   # ミックスAPI（Node.js 24.22 以上）
+uv run python -m ytpl.check          # config.yaml の整合性チェック（--fix で整形も）
+uv run python -m ytpl.sync --dry-run # 手元で試す（自前の OAuth クライアントの環境変数が必要。Apps Script の方式では Actions の dry_run を使う）
 ```
+
+リポジトリはミックスAPI（Void アプリ）をルートに置いています。
+
+| 場所 | 中身 |
+|---|---|
+| `src/` `pages/` `routes/` `middleware/` `db/` `public/` | ミックスAPI（TypeScript / React。`src/` に Python のファイルは置かない） |
+| `package.json` `vite.config.ts` `void.config.ts` `domain.mjs` `embed-data.mjs` | ミックスAPI の設定・ビルド |
+| `ytpl/` `pyproject.toml` `requirements.txt` | 毎日の同期など（Python） |
+| `tests/`（`tests/worker/` はミックスAPI） | テスト |
+| `scripts/` | `cloudflare.mjs`（デプロイ時の Cloudflare 設定）・`get_token.py` |
+| `gas/` | Apps Script（YouTube のトークンを渡す） |
+
+`uv` で `src/__init__.py`（や `src/<名前>/__init__.py`）ができてしまう場合は、`pyproject.toml` が `uv init --package` / `--lib` で作られたもの（ビルドの設定つき）に置き換わっていないか確かめてください。このリポジトリの `pyproject.toml` は `[tool.uv] package = false` なので、uv は依存を入れるだけで、`src/` には何も作りません。できたファイルは消してかまいません。

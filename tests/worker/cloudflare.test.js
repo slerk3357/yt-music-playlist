@@ -7,13 +7,13 @@ import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
-const ROOT = fileURLToPath(new URL("..", import.meta.url));
+const ROOT = fileURLToPath(new URL("../..", import.meta.url));
 const DEPLOYMENT = join(ROOT, "deployment.json");
 
 function run(cmd, dir, extra = {}) {
   const envFile = join(dir, "env");
   writeFileSync(envFile, "", { flag: "a" });
-  const out = execFileSync(process.execPath, ["--import", "./test/support/fake-cloudflare.mjs", "scripts/cloudflare.mjs", cmd], {
+  const out = execFileSync(process.execPath, ["--import", "./tests/worker/support/fake-cloudflare.mjs", "scripts/cloudflare.mjs", cmd], {
     cwd: ROOT, encoding: "utf8",
     env: {
       PATH: process.env.PATH, FAKE_CF_STATE: join(dir, "cf.json"), RUNNER_TEMP: dir, GITHUB_ENV: envFile,
@@ -74,7 +74,7 @@ test("サービストークンが Zero Trust にないときは止める", () =>
 
 
 test("独自ドメイン（MIX_DOMAIN）：公開先・起動確認・同期が使う URL をそろえる", async (t) => {
-  const { publicTargets } = await import("../domain.mjs");
+  const { publicTargets } = await import("../../domain.mjs");
   assert.deepEqual(publicTargets({}), { domain: null, workersDev: true, routes: [] });
   assert.deepEqual(publicTargets({ MIX_DOMAIN: "https://Mix.Example.com/" }),
     { domain: "mix.example.com", workersDev: true, routes: [{ pattern: "mix.example.com", custom_domain: true }] });

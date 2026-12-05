@@ -1,6 +1,6 @@
 """オリジナルミックスリスト用の索引（data/mix/index.json）を作る。
 
-Cloudflare Worker（worker/）がこのファイルを非公開リポジトリから読み、ミックスを作る。
+Cloudflare Worker（ミックスAPI）がこのファイルを非公開リポジトリから読み、ミックスを作る。
 対象は config.yaml で管理している再生リストのうち、「未仕分け」と ignore_playlists を除いたもの。
 動画は台帳で present（入っていて、削除・非公開でない）のものだけ。
 videos には、Worker の「再生リスト」画面で検索・並べ替えるための情報を入れる
