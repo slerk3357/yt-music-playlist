@@ -1,5 +1,5 @@
 // 再生リスト：管理している曲を検索・並べ替えて選び（50曲まで）、YouTube / YouTube Music の一時リストとして開く
-import { ArrowDown, ArrowDownUp, ArrowUp, Check, Copy, ListMusic, Loader2, MonitorPlay, Plus, Search, Shuffle, Trash2, X } from 'lucide-react';
+import { ArrowDown, ArrowDownUp, ArrowUp, Check, Copy, Dices, ListMusic, Loader2, MonitorPlay, Plus, Search, Shuffle, Trash2, X } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { Alert, AlertDescription } from '../src/components/ui/alert';
 import { Badge } from '../src/components/ui/badge';
@@ -7,6 +7,7 @@ import { Button } from '../src/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '../src/components/ui/card';
 import { Input } from '../src/components/ui/input';
 import { NativeSelect } from '../src/components/ui/native-select';
+import { MultiPicker } from '../src/components/multi-picker';
 import { PageHeader, asOf } from '../src/components/page-header';
 import { useAndroid, withApp } from '../src/components/app-link';
 import { MAX_SELECTED, SORTS, addAll, addedOf, buildHaystack, search, shuffle, sortHits, sortValue, type SortKey } from '../src/builder.ts';
@@ -53,9 +54,14 @@ export default function Builder() {
   const [catalog, setCatalog] = useState<Catalog | null>(null);
   const [error, setError] = useState('');
   const [q, setQ] = useState('');
-  const [playlist, setPlaylist] = useState<number | null>(null);
-  const [channel, setChannel] = useState<number | null>(null);
+  const [playlists, setPlaylists] = useState<number[]>([]);
+  const [channels, setChannels] = useState<number[]>([]);
   const [sort, setSort] = useState<SortKey>('relevance');
+  const [seed, setSeed] = useState(1); // 並べ替えの「ランダム」の順（選び直す・シャッフルし直すと変わる）
+  const chooseSort = (s: SortKey) => {
+    if (s === 'random') setSeed(Math.floor(Math.random() * 2 ** 31));
+    setSort(s);
+  };
   const [shown, setShown] = useState(PAGE);
   const [selected, setSelected] = useState<string[]>([]);
   const [notice, setNotice] = useState('');
@@ -83,23 +89,35 @@ export default function Builder() {
 
   const haystack = useMemo(() => (catalog ? buildHaystack(catalog) : []), [catalog]);
   const hits = useMemo(
-    () => (catalog ? sortHits(catalog, search(catalog, { q, playlist, channel }, haystack), sort, playlist) : []),
-    [catalog, haystack, q, playlist, channel, sort],
+    () => (catalog ? sortHits(catalog, search(catalog, { q, playlists, channels }, haystack), sort, playlists, seed) : []),
+    [catalog, haystack, q, playlists, channels, sort, seed],
   );
-  useEffect(() => setShown(PAGE), [q, playlist, channel, sort]);
+  useEffect(() => setShown(PAGE), [q, playlists, channels, sort, seed]);
   // 並べ替えに使う値が分かる曲の数（同期で記録するまでは分からない）
   const sortable = useMemo(
-    () => (catalog && sort !== 'relevance' ? hits.filter((i) => sortValue(catalog, i, sort, playlist) !== null).length : null),
-    [catalog, hits, sort, playlist],
+    () => (catalog && sort !== 'relevance' && sort !== 'random'
+      ? hits.filter((i) => sortValue(catalog, i, sort, playlists) !== null).length : null),
+    [catalog, hits, sort, playlists],
   );
 
   const byId = useMemo(() => new Map((catalog?.videos || []).map((v) => [v.id, v])), [catalog]);
   const chosen = new Set(selected);
   const full = selected.length >= MAX_SELECTED;
-  const channelOptions = useMemo(
-    () => (catalog ? catalog.channels.map((name, i) => ({ name: name || '（不明）', i })).sort((a, b) => a.name.localeCompare(b.name, 'ja')) : []),
+  const channelOptions = useMemo(() => {
+    if (!catalog) return [];
+    const count = new Map<number, number>();
+    for (const v of catalog.videos) count.set(v.c, (count.get(v.c) || 0) + 1);
+    return catalog.channels.map((name, i) => ({ value: i, label: name || '（不明）', note: `${count.get(i) || 0}` }))
+      .sort((a, b) => a.label.localeCompare(b.label, 'ja'));
+  }, [catalog]);
+  const playlistOptions = useMemo(
+    () => (catalog ? catalog.playlists.map((p, i) => ({ value: i, label: p.name, note: `${p.count}` })) : []),
     [catalog],
   );
+  // 選んだ曲は、絞り込みに関係なく一覧の先頭に「選択済み」として出す（残りの一致した曲からは除く）
+  const index = useMemo(() => new Map((catalog?.videos || []).map((v, i) => [v.id, i])), [catalog]);
+  const pinned = selected.map((id) => index.get(id)).filter((i): i is number => i !== undefined);
+  const rest = hits.filter((i) => !chosen.has(catalog!.videos[i].id));
 
   const toggle = (id: string) => {
     setNotice('');
@@ -159,33 +177,24 @@ export default function Builder() {
             />
           </div>
           <div className="grid gap-2 sm:grid-cols-2">
-            <NativeSelect value={playlist ?? ''} onChange={(e) => setPlaylist(e.target.value === '' ? null : Number(e.target.value))} aria-label="再生リストで絞り込む">
-              <option value="">すべての再生リスト</option>
-              {catalog?.playlists.map((p, i) => (
-                <option key={i} value={i}>
-                  {p.name}（{p.count}）
-                </option>
-              ))}
-            </NativeSelect>
-            <NativeSelect value={channel ?? ''} onChange={(e) => setChannel(e.target.value === '' ? null : Number(e.target.value))} aria-label="チャンネルで絞り込む">
-              <option value="">すべてのチャンネル</option>
-              {channelOptions.map((c) => (
-                <option key={c.i} value={c.i}>
-                  {c.name}
-                </option>
-              ))}
-            </NativeSelect>
+            <MultiPicker label="再生リスト" all="すべての再生リスト" options={playlistOptions} value={playlists} onChange={setPlaylists} />
+            <MultiPicker label="チャンネル" all="すべてのチャンネル" options={channelOptions} value={channels} onChange={setChannels} />
           </div>
-          <label className="flex items-center gap-2">
+          <div className="flex items-center gap-2">
             <ArrowDownUp className="text-muted-foreground size-4 shrink-0" aria-hidden />
-            <NativeSelect value={sort} onChange={(e) => setSort(e.target.value as SortKey)} aria-label="並べ替え">
+            <NativeSelect value={sort} onChange={(e) => chooseSort(e.target.value as SortKey)} aria-label="並べ替え">
               {SORTS.map((s) => (
                 <option key={s.key} value={s.key}>
                   {s.label}
                 </option>
               ))}
             </NativeSelect>
-          </label>
+            {sort === 'random' && (
+              <Button size="sm" variant="outline" className="shrink-0" onClick={() => setSeed(Math.floor(Math.random() * 2 ** 31))}>
+                <Dices />シャッフルし直す
+              </Button>
+            )}
+          </div>
           <div className="flex flex-wrap items-center gap-2 pt-1">
             <span className="text-muted-foreground text-sm">
               {catalog ? `${hits.length} 曲が一致` : '読み込み中…'}
@@ -221,7 +230,13 @@ export default function Builder() {
         </p>
       ) : (
         <ul className="divide-y rounded-xl border">
-          {hits.slice(0, shown).map((i) => {
+          {pinned.length > 0 && (
+            <li className="bg-muted/60 text-muted-foreground px-3 py-1.5 text-xs font-medium">選択済み（{pinned.length} 曲。絞り込みに関係なく先頭に表示）</li>
+          )}
+          {[...pinned, ...(pinned.length && rest.length ? [-1] : []), ...rest.slice(0, shown)].map((i) => {
+            if (i === -1) {
+              return <li key="rest" className="bg-muted/60 text-muted-foreground px-3 py-1.5 text-xs font-medium">一致した曲</li>;
+            }
             const v = catalog!.videos[i];
             const on = chosen.has(v.id);
             return (
@@ -241,7 +256,7 @@ export default function Builder() {
                     </span>
                     <span className="text-muted-foreground block text-xs">
                       {[
-                        addedOf(v, playlist) && `追加 ${addedOf(v, playlist)}`,
+                        addedOf(v, playlists) && `追加 ${addedOf(v, playlists)}`,
                         v.d && `公開 ${v.d}`,
                         typeof v.n === 'number' && `${v.n.toLocaleString('ja-JP')} 回再生`,
                       ].filter(Boolean).join('・')}
@@ -257,13 +272,13 @@ export default function Builder() {
               </li>
             );
           })}
-          {catalog && hits.length === 0 && <li className="text-muted-foreground px-3 py-6 text-center text-sm">一致する曲がありません</li>}
+          {catalog && rest.length === 0 && <li className="text-muted-foreground px-3 py-6 text-center text-sm">{hits.length ? 'ほかに一致する曲はありません' : '一致する曲がありません'}</li>}
         </ul>
       )}
-      {hits.length > shown && (
+      {rest.length > shown && (
         <div className="mt-3 text-center">
           <Button variant="outline" onClick={() => setShown((n) => n + PAGE)}>
-            さらに表示（残り {hits.length - shown} 曲）
+            さらに表示（残り {rest.length - shown} 曲）
           </Button>
         </div>
       )}
@@ -361,10 +376,13 @@ export default function Builder() {
               )}
               {!links.music_url && (
                 <div className="flex items-center gap-2">
-                  <span className="w-24 shrink-0 font-medium">リンク</span>
+                  <span className="w-24 shrink-0 font-medium">YouTube</span>
                   <a href={links.fallback_url} className="text-muted-foreground min-w-0 flex-1 truncate">{links.fallback_url}</a>
                   <CopyButton text={links.fallback_url} />
                 </div>
+              )}
+              {!links.music_url && (
+                <p className="text-warning-foreground">YouTube が一時リストの作成に応じなかったため、YouTube で開くリンクだけです（YouTube 側で一時リストになります）。少し待って作り直すと、YouTube Music のリンクも作れることがあります。</p>
               )}
               <p className="text-muted-foreground">一時リストは時間がたつと使えなくなります。残したいときは、開いた先で再生リストに保存してください。</p>
             </div>

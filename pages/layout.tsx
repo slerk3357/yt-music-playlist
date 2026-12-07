@@ -8,7 +8,7 @@ import { OS_OPTIONS, setOs, useOs, type Os } from '../src/components/os';
 import '../src/styles.css';
 
 const NAV = [
-  { href: '/', label: 'ミックス' },
+  { href: '/', label: 'トップ' },
   { href: '/builder', label: '再生リスト' },
   { href: '/suggestions', label: '追加の提案' },
   { href: '/hand', label: '手動で追加' },

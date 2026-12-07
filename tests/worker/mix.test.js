@@ -134,10 +134,31 @@ test("format=json は選曲結果を返す", async () => {
   assert.equal(body.temporary_list, "TLGGxyz");
 });
 
-test("一時リストを作れなければ watch_videos の URL へ", async () => {
-  setupWorld({ location: "https://consent.youtube.com/m" });
+test("一時リストを作れなければ、YouTube へは送らず開き方を選ぶ画面（もう一度試す・YouTube Music で1曲目・YouTube）", async () => {
+  const calls = setupWorld({ location: "https://consent.youtube.com/m" });
   const res = await worker.fetch(new Request("https://mix.example/random?n=2"), ENV, CTX);
-  assert.match(res.headers.get("location"), /^https:\/\/www\.youtube\.com\/watch_videos\?video_ids=/);
+  assert.equal(res.status, 502);
+  assert.equal(res.headers.get("location"), null);
+  const html = await res.text();
+  assert.match(html, /もう一度試す/);
+  assert.match(html, /https:\/\/music\.youtube\.com\/watch\?v=/);
+  assert.match(html, /https:\/\/www\.youtube\.com\/watch_videos\?video_ids=/);
+  assert.equal(calls.filter((c) => c.url.includes("watch_videos")).length, 2);   // User-Agent を変えて2回試す
+  // to=youtube なら YouTube Music の選択肢は出さない
+  const yt = await (await worker.fetch(new Request("https://mix.example/random?n=2&to=youtube"), ENV, CTX)).text();
+  assert.doesNotMatch(yt, /music\.youtube\.com/);
+  // JSON では open_url が null、fallback_url に watch_videos
+  const j = await (await worker.fetch(new Request("https://mix.example/random?n=2&format=json"), ENV, CTX)).json();
+  assert.equal(j.open_url, null);
+  assert.match(j.fallback_url, /watch_videos/);
+});
+
+test("一時リスト：リダイレクトでなくページを返したときは、本文から TLGG を探す", async () => {
+  const { parseWatchBody } = await import("../../src/app.js");
+  assert.deepEqual(parseWatchBody('..."playlistId":"TLGGabcdefghijklmnop"...', "v1"), { v: "v1", list: "TLGGabcdefghijklmnop" });
+  assert.deepEqual(parseWatchBody('<link href="https://www.youtube.com/watch?v=x&amp;list=TLGGQWERTYUIOPASDF">', "v1"),
+    { v: "v1", list: "TLGGQWERTYUIOPASDF" });
+  assert.equal(parseWatchBody("<html></html>", "v1"), null);
 });
 
 // 画面（pages/）は loader の結果を JSON で受け取って確かめる（harness.js）
@@ -504,13 +525,15 @@ test("一時リストを作る画面の検索：語の AND・再生リスト・�
       { id: "v3", t: "夜の歌 / 歌い手A", c: 0, p: [0, 1] },
     ],
   };
-  const f = (o) => search(catalog, { q: "", playlist: null, channel: null, ...o });
+  const f = (o) => search(catalog, { q: "", playlists: [], channels: [], ...o });
   assert.deepEqual(f({}), [0, 1, 2]);
   assert.deepEqual(f({ q: "歌い手a" }), [0, 2]);                          // 全角・大文字の違いは問わない
   assert.deepEqual(f({ q: "HOSHI uta" }), [1]);                           // すべての語を含む
   assert.deepEqual(f({ q: "夜の曲" }), [1, 2]);                           // 再生リスト名でも
-  assert.deepEqual(f({ playlist: 0 }), [1, 2]);
-  assert.deepEqual(f({ playlist: 1, channel: 0, q: "夜" }), [2]);
+  assert.deepEqual(f({ playlists: [0] }), [1, 2]);
+  assert.deepEqual(f({ playlists: [1], channels: [0], q: "夜" }), [2]);
+  assert.deepEqual(f({ channels: [0, 1] }), [0, 1, 2]);                 // 複数選べば、どれかに当てはまる曲
+  assert.deepEqual(f({ playlists: [0, 1], channels: [1] }), [1]);
   const { next, skipped } = addAll(Array.from({ length: MAX_SELECTED - 1 }, (_, i) => `s${i}`), ["s0", "n1", "n2"]);
   assert.equal(next.length, MAX_SELECTED);
   assert.equal(next.at(-1), "n1");
@@ -782,11 +805,16 @@ test("再生リスト：追加日・公開日・再生回数で並べ替える�
   assert.deepEqual(sortHits(catalog, all, "added-desc"), [2, 0, 1]);          // 最初に入れた日：v2 01-20・v0 01-05・v1 01-01
   assert.equal(addedOf(catalog.videos[1], null), "2026-01-01");
   assert.deepEqual(sortHits(catalog, all, "added-asc"), [1, 0, 2]);
-  assert.deepEqual(sortHits(catalog, all, "added-desc", 0), [1, 0, 2]);       // P0 に入れた日（v2 は分からないので最後）
+  assert.deepEqual(sortHits(catalog, all, "added-desc", [0]), [1, 0, 2]);       // P0 に入れた日（v2 は分からないので最後）
   assert.deepEqual(sortHits(catalog, all, "published-desc"), [1, 0, 2]);
   assert.deepEqual(sortHits(catalog, all, "published-asc"), [0, 1, 2]);
   assert.deepEqual(sortHits(catalog, all, "views-desc"), [1, 0, 2]);
   assert.deepEqual(sortHits(catalog, all, "views-asc"), [0, 1, 2]);
+  assert.deepEqual(sortHits(catalog, all, "added-asc", [0, 1]), [1, 0, 2]);   // 選んだ再生リストのうち最初に入れた日
+  // ランダム：同じ種なら同じ順、すべての曲を含む
+  const r1 = sortHits(catalog, all, "random", [], 42);
+  assert.deepEqual(r1, sortHits(catalog, all, "random", [], 42));
+  assert.deepEqual([...r1].sort(), all);
 });
 
 test("曲の一覧：公開日・再生回数・再生リストに入れた日を渡す", async () => {
