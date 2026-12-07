@@ -144,9 +144,19 @@ test("一時リストを作れなければ、YouTube へは送らず開き方を
   assert.match(html, /https:\/\/music\.youtube\.com\/watch\?v=/);
   assert.match(html, /https:\/\/www\.youtube\.com\/watch_videos\?video_ids=/);
   assert.equal(calls.filter((c) => c.url.includes("watch_videos")).length, 2);   // User-Agent を変えて2回試す
-  // to=youtube なら YouTube Music の選択肢は出さない
+  // YouTube Music 用のリンクを作れなかったことを、ブラウザ（localStorage）に残す script
+  const script = /<script>([\s\S]*?)<\/script>/.exec(html)[1];
+  const store = new Map([["ytpl-temp-failures", JSON.stringify([{ at: "old", path: "/x", count: 1 }])]]);
+  const localStorage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, v) };
+  new Function("localStorage", script)(localStorage);
+  const saved = JSON.parse(store.get("ytpl-temp-failures"));
+  assert.equal(saved.length, 2);
+  assert.deepEqual({ path: saved[0].path, count: saved[0].count }, { path: "/random?n=2", count: 2 });
+  assert.ok(saved[0].at);
+  // to=youtube なら YouTube Music の選択肢は出さず、記録もしない
   const yt = await (await worker.fetch(new Request("https://mix.example/random?n=2&to=youtube"), ENV, CTX)).text();
   assert.doesNotMatch(yt, /music\.youtube\.com/);
+  assert.doesNotMatch(yt, /<script>/);
   // JSON では open_url が null、fallback_url に watch_videos
   const j = await (await worker.fetch(new Request("https://mix.example/random?n=2&format=json"), ENV, CTX)).json();
   assert.equal(j.open_url, null);
@@ -897,4 +907,12 @@ test("昇格の承認と、管理外の一覧", async () => {
   assert.deepEqual(v.songs, ["アーティスト名"]);
   assert.equal(v.skipped[0].by, "画面で選択");
   assert.deepEqual((await props(createHandler(INDEX_DATA, SUG2), "/ignored")).playlists, []);   // 前の版のデータ
+});
+
+
+test("記録の名前（開こうとしたもの）", async () => {
+  const { failureLabel } = await import("../../src/temp-failures.ts");
+  assert.equal(failureLabel("/random?n=2"), "ランダムなミックス");
+  assert.equal(failureLabel("/top/%E6%98%9F"), "お気に入り「星」");
+  assert.equal(failureLabel("/make?to=music&v=a,b"), "再生リスト画面で選んだ曲");
 });

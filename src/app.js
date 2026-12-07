@@ -75,6 +75,19 @@ const tempList = (c, ids) => (c.get("resolveTemporaryList") || resolveTemporaryL
  * 一時リストを作れなかったときの画面。以前は watch_videos（YouTube）へそのまま送っていたため、
  * YouTube Music を選んだのに YouTube が開いていた。どちらで開くかを選べるようにし、もう一度試せるようにする。
  */
+export const FAILURE_KEY = "ytpl-temp-failures";
+export const FAILURE_MAX = 50;
+
+/** 失敗の記録をブラウザ（localStorage）に足す script。path は開こうとした URL（もう一度試すのに使う）。 */
+function failureScript(c, count) {
+  const u = new URL(c.req.url);
+  u.searchParams.delete("app");
+  const entry = JSON.stringify({ path: u.pathname + u.search, count }).replace(/</g, "\\u003c");
+  return `try{var k=${JSON.stringify(FAILURE_KEY)},e=${entry};e.at=new Date().toISOString();`
+    + `var a=JSON.parse(localStorage.getItem(k)||"[]");if(!Array.isArray(a))a=[];a.unshift(e);`
+    + `localStorage.setItem(k,JSON.stringify(a.slice(0,${FAILURE_MAX})))}catch(_){}`;
+}
+
 function fallbackPage(c, q, ids) {
   const music1 = `https://music.youtube.com/watch?v=${encodeURIComponent(ids[0])}`;
   const musicHref = q.app === "intent" ? intentUrl(music1) : music1;
@@ -91,7 +104,10 @@ function fallbackPage(c, q, ids) {
     + link(c.req.url, "もう一度試す", true)
     + (wantYoutube ? "" : link(musicHref, "YouTube Music で1曲目を開く（一時リストなし）", false))
     + link(ytHref, `YouTube で開く（${ids.length} 曲。YouTube 側で一時リストになります）`, false)
-    + `<p><a href="javascript:history.back()">戻る</a></p></body></html>`;
+    + `<p><a href="javascript:history.back()">戻る</a></p>`
+    // YouTube Music 用のリンクを作れなかったことを、このブラウザに残す（画面の上に出る。src/components/temp-failures.tsx）
+    + (wantYoutube ? "" : `<script>${failureScript(c, ids.length)}</script>`)
+    + `</body></html>`;
   return new Response(body, { status: 502, headers: { "Content-Type": "text/html; charset=utf-8", ...NO_STORE } });
 }
 

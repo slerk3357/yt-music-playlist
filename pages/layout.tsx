@@ -5,6 +5,7 @@ import { Link } from '@void/react';
 import { Menu, Music2, X } from 'lucide-react';
 import { NativeSelect } from '../src/components/ui/native-select';
 import { OS_OPTIONS, setOs, useOs, type Os } from '../src/components/os';
+import { TempFailureNotice } from '../src/components/temp-failures';
 import '../src/styles.css';
 
 const NAV = [
@@ -105,7 +106,10 @@ export default function Layout({ children }: { children: ReactNode }) {
           )}
         </div>
       </header>
-      <main className="mx-auto max-w-3xl px-4 py-6">{children}</main>
+      <main className="mx-auto max-w-3xl px-4 py-6">
+        <TempFailureNotice />
+        {children}
+      </main>
     </div>
   );
 }

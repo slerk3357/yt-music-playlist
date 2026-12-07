@@ -8,6 +8,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '../src/components/ui/c
 import { Input } from '../src/components/ui/input';
 import { NativeSelect } from '../src/components/ui/native-select';
 import { MultiPicker } from '../src/components/multi-picker';
+import { recordFailure } from '../src/components/temp-failures';
 import { PageHeader, asOf } from '../src/components/page-header';
 import { useAndroid, withApp } from '../src/components/app-link';
 import { MAX_SELECTED, SORTS, addAll, addedOf, buildHaystack, search, shuffle, sortHits, sortValue, type SortKey } from '../src/builder.ts';
@@ -147,6 +148,7 @@ export default function Builder() {
       const body = (await r.json().catch(() => ({}))) as Links & { error?: string };
       if (!r.ok) throw new Error(body.error || String(r.status));
       setLinks(body);
+      if (!body.music_url) recordFailure(`/make?to=music&v=${selected.map(encodeURIComponent).join(',')}`, selected.length);
     } catch (e) {
       setError(`リンクを作れませんでした: ${(e as Error).message}`);
     } finally {
