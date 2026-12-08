@@ -1403,3 +1403,20 @@ def test_playlists_missing_from_my_list(tmp_path):
     assert "見つかるようになった再生リスト" in text
     review = json.loads((tmp_path / "data/mix/review.json").read_text(encoding="utf-8"))
     assert not [it for it in review["items"] if it["kind"] == "missing"]
+
+
+def test_once_a_day(tmp_path, monkeypatch, capsys):
+    """予備の定期実行：今日の毎日の同期が終わっていれば何もしない。作成だけの実行は数えない。"""
+    from ytpl import sync as S
+    yt = setup(tmp_path)
+    assert not S.done_today(tmp_path / "data", day(1, 10))
+    run(yt=yt, now=day(1, 10), remote=None, create_only=True, **kw(tmp_path))
+    assert not S.done_today(tmp_path / "data", day(1, 10))
+    run(yt=yt, now=day(1, 10), remote=None, **kw(tmp_path))
+    assert S.done_today(tmp_path / "data", day(1, 10).replace(hour=23))
+    assert not S.done_today(tmp_path / "data", day(1, 11))
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(S, "done_today", lambda *a, **k: True)
+    monkeypatch.setattr(S, "run", lambda **k: (_ for _ in ()).throw(AssertionError("run してはいけない")))
+    assert S.main(["--once-a-day"]) == 0
+    assert "何もしません" in capsys.readouterr().out

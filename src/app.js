@@ -7,7 +7,7 @@
 // YouTube Data API は使わない（クォータ消費 0）。一時リストは watch_videos で作る。
 import { ACTIONS, stateLabel } from "./decisions.js";
 import {
-  MAX_VIDEOS, YT_PACKAGE, escapeHtml, intentUrl, musicUrl, parseWatchRedirect, pickMix, watchVideosUrl, youtubeUrl,
+  MAX_VIDEOS, YT_PACKAGE, escapeHtml, intentUrl, musicUrl, parseWatchRedirect, pickMix, watchVideosUrl,
 } from "./mix.js";
 import {
   EMPTY_REVIEW, EMPTY_SUGGESTIONS, catalogView, handIndex, handPending, managedIds, readDecisions, suggestionIndex,
@@ -88,6 +88,15 @@ function failureScript(c, count) {
     + `localStorage.setItem(k,JSON.stringify(a.slice(0,${FAILURE_MAX})))}catch(_){}`;
 }
 
+/**
+ * YouTube で開く URL。watch_videos を YouTube が開けば、そこで一時リストになるので、こちらでは一時リストを作らない
+ * （YouTube Music には watch_videos がないため、Music のときだけ一時リストの ID を取りに行く）。
+ */
+function youtubeOpen(q, ids) {
+  const url = watchVideosUrl(ids);
+  return q.app === "intent" ? intentUrl(url, YT_PACKAGE) : url;
+}
+
 function fallbackPage(c, q, ids) {
   const music1 = `https://music.youtube.com/watch?v=${encodeURIComponent(ids[0])}`;
   const musicHref = q.app === "intent" ? intentUrl(music1) : music1;
@@ -119,29 +128,36 @@ export async function mixRoute(c, mode) {
   const mix = pickMix(c.get("data").index, mode, { ...q, name: c.req.param("name") });
   if (mix.error) return wantsJson(q) ? json(mix, mix.status) : text(mix.error, mix.status);
   if (mix.videos.length === 0) return text("対象の曲がありません", 404);
+  // to=youtube なら watch_videos をそのまま開く。それ以外は YouTube Music の一時リスト（作れなければ選ぶ画面）
+  if (q.to === "youtube") {
+    const target = youtubeOpen(q, mix.videos);
+    if (wantsJson(q)) return json({ ...mix, youtube_url: watchVideosUrl(mix.videos), open_url: target });
+    return redirect(target);
+  }
   const temp = await tempList(c, mix.videos);
   const music = temp ? musicUrl(temp, q.open) : null;
-  const youtube = temp ? youtubeUrl(temp) : null;
-  // to=youtube なら YouTube、それ以外は YouTube Music で開く。
-  // 一時リストを作れなかったときは、watch_videos の URL を直接開く（YouTube 側で一時リストになる）
-  let target = null;
-  if (temp) target = q.to === "youtube" ? (q.app === "intent" ? intentUrl(youtube, YT_PACKAGE) : youtube)
-    : (q.app === "intent" ? intentUrl(music) : music);
+  const target = music ? (q.app === "intent" ? intentUrl(music) : music) : null;
   if (wantsJson(q)) {
-    return json({ ...mix, temporary_list: temp?.list ?? null, music_url: music, youtube_url: youtube, open_url: target,
-      fallback_url: watchVideosUrl(mix.videos) });
+    return json({ ...mix, temporary_list: temp?.list ?? null, music_url: music, youtube_url: watchVideosUrl(mix.videos),
+      open_url: target, fallback_url: watchVideosUrl(mix.videos) });
   }
   return target ? redirect(target) : fallbackPage(c, q, mix.videos);
 }
 
 /**
- * 一時リストを開く URL。既定は YouTube Music（一時リストをまとめて再生リストに保存できるのは YouTube Music アプリだけのため）。
- * to=youtube で YouTube。一時リストを作れなかったときは null（fallbackPage で選んでもらう）。
+ * ids を一時リストで開くレスポンス。既定は YouTube Music（一時リストをまとめて再生リストに保存できるのは YouTube Music
+ * アプリだけのため）。to=youtube なら watch_videos をそのまま開く。Music の一時リストを作れなかったときは選ぶ画面。
  */
-function tempTarget(q, temp) {
-  if (!temp) return null;
-  if (q.to === "youtube") return q.app === "intent" ? intentUrl(youtubeUrl(temp), YT_PACKAGE) : youtubeUrl(temp);
-  return q.app === "intent" ? intentUrl(musicUrl(temp)) : musicUrl(temp);
+async function openList(c, q, ids, name) {
+  if (q.to === "youtube") {
+    const target = youtubeOpen(q, ids);
+    if (wantsJson(q)) return json({ name, videos: ids, temporary_list: null, open_url: target });
+    return redirect(target);
+  }
+  const temp = await tempList(c, ids);
+  const target = temp ? (q.app === "intent" ? intentUrl(musicUrl(temp)) : musicUrl(temp)) : null;
+  if (wantsJson(q)) return json({ name, videos: ids, temporary_list: temp?.list ?? null, open_url: target });
+  return target ? redirect(target) : fallbackPage(c, q, ids);
 }
 
 /** GET /suggestions/<n>?p=0&to=youtube n 番目の提案先の未決定の曲を、50曲ずつ一時リストで開く（既定は YouTube Music） */
@@ -152,10 +168,7 @@ export async function suggestionsOpenRoute(c) {
   const decisions = await readDecisions(c);
   const ids = g ? undecided(g, decisions).slice(page * MAX_VIDEOS, (page + 1) * MAX_VIDEOS).map((it) => it.id) : [];
   if (ids.length === 0) return text("提案がありません", 404);
-  const temp = await tempList(c, ids);
-  const target = tempTarget(q, temp);
-  if (wantsJson(q)) return json({ name: g.name, videos: ids, temporary_list: temp?.list ?? null, open_url: target });
-  return target ? redirect(target) : fallbackPage(c, q, ids);
+  return openList(c, q, ids, g.name);
 }
 
 /**
@@ -169,10 +182,7 @@ export async function handOpenRoute(c) {
   const decisions = await readDecisions(c);
   const ids = g ? handPending(g, decisions).slice(page * MAX_VIDEOS, (page + 1) * MAX_VIDEOS).map((it) => it.id) : [];
   if (ids.length === 0) return text("手動で追加してほしい曲がありません", 404);
-  const temp = await tempList(c, ids);
-  const target = tempTarget(q, temp);
-  if (wantsJson(q)) return json({ name: g.name, videos: ids, temporary_list: temp?.list ?? null, open_url: target });
-  return target ? redirect(target) : fallbackPage(c, q, ids);
+  return openList(c, q, ids, g.name);
 }
 
 /**
@@ -185,11 +195,8 @@ export async function cleanupOpenRoute(c) {
   const page = pageOf(q);
   const ids = g ? g.items.slice(page * MAX_VIDEOS, (page + 1) * MAX_VIDEOS).map((it) => it.id) : [];
   if (ids.length === 0) return text("整理してほしい曲がありません", 404);
-  const temp = await tempList(c, ids);
   // 整理リストは消す作業なので、既定は YouTube（to=music で YouTube Music）
-  const target = tempTarget({ ...q, to: q.to === "music" ? "music" : "youtube" }, temp);
-  if (wantsJson(q)) return json({ name: g.name, videos: ids, temporary_list: temp?.list ?? null, open_url: target });
-  return target ? redirect(target) : fallbackPage(c, { ...q, to: q.to === "music" ? "music" : "youtube" }, ids);
+  return openList(c, { ...q, to: q.to === "music" ? "music" : "youtube" }, ids, g.name);
 }
 
 /**
@@ -210,15 +217,14 @@ export async function makeRoute(c) {
     const error = `管理していない曲が含まれています: ${unknown.slice(0, 5).join(", ")}`;
     return wantsJson(q) ? json({ error }, 400) : text(error, 400);
   }
+  const youtube = watchVideosUrl(ids);   // YouTube は watch_videos をそのまま開く（YouTube 側で一時リストになる）
+  if (q.to === "youtube" && !wantsJson(q)) return redirect(youtubeOpen(q, ids));
+  // 画面の「リンクを作る」（format=json）は、YouTube Music の一時リストも作って両方を返す
   const temp = await tempList(c, ids);
   const music = temp ? musicUrl(temp, q.open) : null;
-  const youtube = temp ? youtubeUrl(temp) : null;
-  const fallback = watchVideosUrl(ids);
-  let target = null;
-  if (temp) target = q.to === "youtube" ? (q.app === "intent" ? intentUrl(youtube, YT_PACKAGE) : youtube)
-    : (q.app === "intent" ? intentUrl(music) : music);
+  const target = q.to === "youtube" ? youtubeOpen(q, ids) : music ? (q.app === "intent" ? intentUrl(music) : music) : null;
   if (wantsJson(q)) {
-    return json({ videos: ids, temporary_list: temp?.list ?? null, music_url: music, youtube_url: youtube, fallback_url: fallback, open_url: target });
+    return json({ videos: ids, temporary_list: temp?.list ?? null, music_url: music, youtube_url: youtube, fallback_url: youtube, open_url: target });
   }
   return target ? redirect(target) : fallbackPage(c, q, ids);
 }

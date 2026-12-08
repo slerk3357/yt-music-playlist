@@ -1,8 +1,12 @@
 name: playlist-sync
 
 on:
+  # GitHub の定期実行は混んでいると大きく遅れたり、飛ばされたりする（時刻は保証されない）。
+  # そのため予備の時刻を置き、その日の同期がもう終わっていれば何もしない（--once-a-day）
   schedule:
     - cron: "17 19 * * *"   # 毎日 04:17 JST
+    - cron: "47 21 * * *"   # 予備 06:47 JST
+    - cron: "23 0 * * *"    # 予備 09:23 JST
   # config.yaml を変更したら、id のない再生リストをすぐ作る（作成だけ。読み取り・追加はしない）
   push:
     branches: [main]
@@ -66,6 +70,7 @@ jobs:
         run: >-
           python -m ytpl.sync
           ${{ github.event_name == 'push' && '--create-only' || '' }}
+          ${{ github.event_name == 'schedule' && '--once-a-day' || '' }}
           ${{ inputs.dry_run && '--dry-run' || '' }}
       - name: Commit backup
         if: steps.check.outputs.ok == 'true' && !inputs.dry_run

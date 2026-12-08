@@ -508,6 +508,13 @@ def create_missing_playlists(cfg: Config, yt: YouTube, playlists: list[dict], al
         ledger.doc(pid, pl.name)
 
 
+def done_today(data_dir="data", now: datetime | None = None) -> bool:
+    """今日（日本時間）の毎日の同期が、もう終わっているか（data/state.yaml の last_daily_run）。"""
+    now = now or datetime.now(JST)
+    state = _plain(load_yaml(Path(data_dir) / "state.yaml", {}) or {})
+    return str(state.get("last_daily_run") or "")[:10] == now.date().isoformat()
+
+
 def run(config_path="config.yaml", data_dir="data", report_dir="reports",
         dry_run=False, create_only=False, yt: YouTube | None = None, now: datetime | None = None,
         remote: "Remote | None | str" = "env") -> str:
@@ -550,6 +557,8 @@ def run(config_path="config.yaml", data_dir="data", report_dir="reports",
 
     def finish(mode: str, n_videos: int) -> str:
         state["last_run"] = now.isoformat(timespec="seconds")
+        if not create_only:
+            state["last_daily_run"] = now.isoformat(timespec="seconds")   # 毎日の同期（予備の定期実行が見る）
         header = (f"# 同期レポート {now:%Y-%m-%d %H:%M} JST（{mode}{'・ドライラン' if dry_run else ''}）\n\n"
                   f"- APIクォータ使用量（推定）: {yt.used} / {cfg.budget}\n"
                   f"- 監視チャンネル数: {len(roles)} / 曲として扱う動画数: {n_videos}\n"
@@ -1263,7 +1272,12 @@ def main(argv=None):
     ap.add_argument("--create-only", action="store_true",
                     help="config.yaml にある id のない再生リストを作るだけ（config.yaml を変更したときに使う）")
     ap.add_argument("--config", default="config.yaml")
+    ap.add_argument("--once-a-day", action="store_true",
+                    help="今日（日本時間）の毎日の同期がもう終わっていれば何もしない（予備の定期実行で使う）")
     a = ap.parse_args(argv)
+    if a.once_a_day and not a.dry_run and not a.create_only and done_today():
+        print("今日の毎日の同期は終わっているので、何もしません（--once-a-day）")
+        return 0
     print(run(config_path=a.config, dry_run=a.dry_run, create_only=a.create_only))
 
 

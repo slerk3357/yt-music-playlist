@@ -617,16 +617,19 @@ test("別の再生リストに追加：追加先は destinations のどれか（
 });
 
 test("ミックスは YouTube Music（既定）と YouTube（to=youtube）のどちらでも開ける", async () => {
-  setupWorld();
+  const calls = setupWorld();
   const open = async (path) => (await worker.fetch(new Request(`https://mix.example${path}`), ENV, CTX)).headers.get("Location");
   for (const path of ["/random", "/playlists?k=2", "/top/A"]) {
     assert.match(await open(path), /^https:\/\/music\.youtube\.com\/.*list=TLGGxyz/, path);
+    // YouTube は一時リストの ID を取りに行かず、watch_videos をそのまま開く
+    const before = calls.length;
     const yt = await open(`${path}${path.includes("?") ? "&" : "?"}to=youtube`);
-    assert.match(yt, /^https:\/\/www\.youtube\.com\/.*list=TLGGxyz/, path);
+    assert.match(yt, /^https:\/\/www\.youtube\.com\/watch_videos\?video_ids=/, path);
+    assert.equal(calls.length, before, path);
   }
-  assert.match(await open("/random?to=youtube&app=intent"), /^intent:\/\/.*package=com\.google\.android\.youtube;/);
+  assert.match(await open("/random?to=youtube&app=intent"), /^intent:\/\/www\.youtube\.com\/watch_videos.*package=com\.google\.android\.youtube;/);
   const j = await (await worker.fetch(new Request("https://mix.example/random?format=json"), ENV, CTX)).json();
-  assert.match(j.youtube_url, /www\.youtube\.com/);
+  assert.match(j.youtube_url, /www\.youtube\.com\/watch_videos/);
 });
 
 test("要確認：理由になった曲のリンク", async () => {
