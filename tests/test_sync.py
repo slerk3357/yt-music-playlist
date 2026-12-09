@@ -1420,3 +1420,31 @@ def test_once_a_day(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(S, "run", lambda **k: (_ for _ in ()).throw(AssertionError("run してはいけない")))
     assert S.main(["--once-a-day"]) == 0
     assert "何もしません" in capsys.readouterr().out
+
+
+def test_playlist_mixes_from_worker(tmp_path):
+    """「再生リスト」画面の「お気に入り」：再生リストの組み合わせを config.yaml の playlist_mixes に書き、ミックスの索引に出す。"""
+    import json
+    yt = setup(tmp_path)
+    run(yt=yt, now=day(1, 10), remote=None, **kw(tmp_path))
+    remote = FakeRemote([{**D_("combo:save", "作業用", "save"), "dest": "PLmisc,PLbob,PLnotmine"}])
+    text = run(yt=yt, now=day(1, 11), remote=remote, **kw(tmp_path))
+    assert "保存: 作業用" in text
+    assert remote.acks[-1][0]["result"] == "saved"
+    cfg = Config(tmp_path / "config.yaml")
+    assert cfg.raw["playlist_mixes"] == [{"name": "作業用", "playlists": [
+        {"id": "PLmisc", "name": "その他の曲"}, {"id": "PLbob", "name": "ボブチャンネル"}]}]
+    assert not rules.validate(cfg)
+    assert '  - name: "作業用"' in (tmp_path / "config.yaml").read_text(encoding="utf-8")
+    idx = json.loads((tmp_path / "data/mix/index.json").read_text(encoding="utf-8"))
+    assert idx["combos"] == [{"name": "作業用", "playlists": ["PLmisc", "PLbob"]}]
+    # 上書き
+    remote = FakeRemote([{**D_("combo:save", "作業用", "save", at="2026-01-12T00:00:00Z"), "dest": "PLbob"}])
+    run(yt=yt, now=day(1, 12), remote=remote, **kw(tmp_path))
+    assert remote.acks[-1][0]["result"] == "updated"
+    assert [p["id"] for p in Config(tmp_path / "config.yaml").raw["playlist_mixes"][0]["playlists"]] == ["PLbob"]
+    # 削除
+    remote = FakeRemote([D_("combo:save", "作業用", "delete", at="2026-01-13T00:00:00Z")])
+    run(yt=yt, now=day(1, 13), remote=remote, **kw(tmp_path))
+    assert remote.acks[-1][0]["result"] == "deleted"
+    assert not Config(tmp_path / "config.yaml").raw.get("playlist_mixes")

@@ -196,6 +196,43 @@ def add_unknown_to_ignore(cfg: Config, playlists: list[dict], today: str | None 
     return new
 
 
+def save_playlist_mix(cfg: Config, name: str, playlists: list[tuple[str, str]] | None, dry_run: bool = False) -> str:
+    """再生リストの組み合わせ（playlist_mixes）を保存・上書きする。playlists が None なら消す。
+    playlists は [(ID, 名前)]。"saved" / "updated" / "deleted" / "missing"（消す対象がない）を返す。"""
+    from .store import _plain_tree
+    seq = cfg.doc.get("playlist_mixes")
+    if not isinstance(seq, CommentedSeq):
+        seq = CommentedSeq(list(seq or []))
+        if not dry_run and playlists is not None:
+            cfg.doc["playlist_mixes"] = seq
+    idx = next((i for i, m in enumerate(seq) if isinstance(m, dict) and str(m.get("name")) == name), None)
+    if playlists is None:
+        if idx is None:
+            return "missing"
+        if not dry_run:
+            del seq[idx]
+            cfg.raw = _plain_tree(cfg.doc)
+            cfg.dirty = True
+        return "deleted"
+    node = CommentedMap()
+    node["name"] = dq(name)
+    pls = CommentedSeq()
+    for pid, pname in playlists:
+        p = CommentedMap()
+        p["id"] = dq(pid)
+        p["name"] = dq(pname)
+        pls.append(p)
+    node["playlists"] = pls
+    if not dry_run:
+        if idx is None:
+            seq.append(node)
+        else:
+            seq[idx] = node
+        cfg.raw = _plain_tree(cfg.doc)
+        cfg.dirty = True
+    return "saved" if idx is None else "updated"
+
+
 def reject_promotion(cfg: Config, name: str, dry_run: bool = False) -> dict | None:
     """昇格を却下する：songs から昇格した曲（promoted_at のあるもの）を外し、promotion.ignore に曲名を足す。
     外した曲の {name, playlist: {id, name}} を返す（見つからなければ None。そのときも ignore には足す）。

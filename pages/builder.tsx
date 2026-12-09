@@ -8,6 +8,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '../src/components/ui/c
 import { Input } from '../src/components/ui/input';
 import { NativeSelect } from '../src/components/ui/native-select';
 import { MultiPicker } from '../src/components/multi-picker';
+import { CombosBar } from '../src/components/combos';
 import { recordFailure } from '../src/components/temp-failures';
 import { PageHeader, asOf } from '../src/components/page-header';
 import { useAndroid, withApp } from '../src/components/app-link';
@@ -182,6 +183,16 @@ export default function Builder() {
             <MultiPicker label="再生リスト" all="すべての再生リスト" options={playlistOptions} value={playlists} onChange={setPlaylists} />
             <MultiPicker label="チャンネル" all="すべてのチャンネル" options={channelOptions} value={channels} onChange={setChannels} />
           </div>
+          {catalog && (
+            <CombosBar
+              playlistIds={playlists.map((i) => catalog.playlists[i].id)}
+              names={new Map(catalog.playlists.map((p) => [p.id, p.name]))}
+              onApply={(ids) => {
+                const at = new Map(catalog.playlists.map((p, i) => [p.id, i]));
+                setPlaylists(ids.map((id) => at.get(id)).filter((i): i is number => i !== undefined));
+              }}
+            />
+          )}
           <div className="flex items-center gap-2">
             <ArrowDownUp className="text-muted-foreground size-4 shrink-0" aria-hidden />
             <NativeSelect value={sort} onChange={(e) => chooseSort(e.target.value as SortKey)} aria-label="並べ替え">

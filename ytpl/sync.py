@@ -674,6 +674,25 @@ def run(config_path="config.yaml", data_dir="data", report_dir="reports",
             if pl.get("id") and pl["id"] in alive:
                 state.setdefault("rejected_promotions", {})[pl["id"]] = {"name": pl.get("name") or rec["video"], "at": today}
             decisions.mark(rec, "applied", now.isoformat(timespec="seconds"))
+    # 1g. 再生リストの組み合わせ（ミックスAPIの「再生リスト」画面の「お気に入り」）を config.yaml の playlist_mixes に書く
+    from .pull_config import save_playlist_mix
+    names_by_id = {p.id: p.name for p in rules.declared_playlists(cfg) if p.id}
+    for rec in decisions.pending_combos():
+        if rec["action"] == "delete":
+            result = save_playlist_mix(cfg, rec["video"], None, dry_run)
+            rep.add("再生リストの組み合わせ", f"削除: {rec['video']}" + ("（見つかりません）" if result == "missing" else ""))
+        else:
+            ids = [i for i in str(rec.get("dest") or "").split(",") if i]
+            known = [(i, names_by_id[i]) for i in ids if i in names_by_id]
+            if not known:
+                result = "invalid"
+                rep.add("警告", f"再生リストの組み合わせ「{rec['video']}」を保存しませんでした（管理している再生リストがありません）")
+            else:
+                result = save_playlist_mix(cfg, rec["video"], known, dry_run)
+                rep.add("再生リストの組み合わせ", f"{'保存' if result == 'saved' else '上書き'}: {rec['video']}"
+                        f"（{'、'.join(n for _, n in known)}）")
+        if not dry_run:
+            decisions.mark(rec, result, now.isoformat(timespec="seconds"))
     for rec in decisions.pending_promotion_approvals():
         rep.add("昇格を承認", rec["video"])
         if not dry_run:

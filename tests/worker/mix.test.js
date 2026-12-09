@@ -195,8 +195,8 @@ test("ビルド時の組み込み（embed-data.mjs）：data/mix/ がなけれ�
 test("ルートのファイル構成（Void の routes/）", () => {
   const paths = ROUTE_TABLE.map((r) => `${Object.keys(r.module).filter((k) => k === k.toUpperCase()).join(",")} ${r.path}`).sort();
   assert.deepEqual(paths, [
-    "GET /cleanup/:n", "GET /hand/:n", "GET /make", "GET /playlists", "GET /random", "GET /suggestions/:n", "GET /top/:name", "GET /api/catalog",
-    "GET /api/sync/decisions", "POST /api/decide", "POST /api/promotion", "POST /api/review/channel", "POST /api/review/skip", "POST /api/sync/ack",
+    "GET /cleanup/:n", "GET /hand/:n", "GET /make", "GET /playlists", "GET /random", "GET /suggestions/:n", "GET /top/:name", "GET /combo/:name", "GET /api/catalog",
+    "GET /api/combos", "GET /api/sync/decisions", "POST /api/combo", "POST /api/decide", "POST /api/promotion", "POST /api/review/channel", "POST /api/review/skip", "POST /api/sync/ack",
   ].sort());
   // 画面は pages/（React）
   assert.deepEqual(PAGE_TABLE.map((p) => p.path).sort(), ["/", "/builder", "/cleanup", "/hand", "/ignored", "/promotions", "/reports", "/reports/:id", "/review", "/suggestions"]);
@@ -918,4 +918,35 @@ test("記録の名前（開こうとしたもの）", async () => {
   assert.equal(failureLabel("/random?n=2"), "ランダムなミックス");
   assert.equal(failureLabel("/top/%E6%98%9F"), "お気に入り「星」");
   assert.equal(failureLabel("/make?to=music&v=a,b"), "再生リスト画面で選んだ曲");
+});
+
+
+test("再生リストの組み合わせ：保存するとすぐトップと /combo から開ける。config.yaml の分と、未同期の保存・削除を重ねる", async () => {
+  const calls = setupWorld();
+  const env = { ...ENV, DECISIONS: fakeNamespace() };
+  const index = { ...INDEX_DATA, combos: [{ name: "既存", playlists: [INDEX_DATA.playlists[0].id] }] };
+  const w = createHandler(index, SUG2);
+  const ids = INDEX_DATA.playlists.slice(0, 2).map((p) => p.id);
+  // 保存
+  let res = await w.fetch(post("/api/combo", { action: "save", name: "作業用", playlists: ids }), env, CTX);
+  assert.equal(res.status, 200);
+  assert.match((await res.json()).label, /次回の同期/);
+  assert.equal((await w.fetch(post("/api/combo", { action: "save", name: "x", playlists: ["PLnotmine"] }), env, CTX)).status, 400);
+  assert.equal((await w.fetch(post("/api/combo", { action: "save", name: " ", playlists: ids }), env, CTX)).status, 400);
+  assert.equal((await w.fetch(post("/api/combo", { action: "save", name: "y", playlists: [] }), env, CTX)).status, 400);
+  const list = await (await w.fetch(new Request("https://mix.example/api/combos"), env, CTX)).json();
+  assert.deepEqual(list.combos.map((c) => [c.name, c.playlists.length, c.pending]), [["既存", 1, false], ["作業用", 2, true]]);
+  const top = await props(w, "/", env);
+  assert.deepEqual(top.combos.map((c) => [c.name, c.href, c.pending]), [["既存", "/combo/%E6%97%A2%E5%AD%98", false], ["作業用", "/combo/%E4%BD%9C%E6%A5%AD%E7%94%A8", true]]);
+  assert.deepEqual(top.combos[1].playlists, INDEX_DATA.playlists.slice(0, 2).map((p) => p.name));
+  // 開く
+  const j = await (await w.fetch(new Request("https://mix.example/combo/%E4%BD%9C%E6%A5%AD%E7%94%A8?format=json"), env, CTX)).json();
+  assert.deepEqual(j.playlists, INDEX_DATA.playlists.slice(0, 2).map((p) => p.name));
+  assert.ok(j.videos.length > 0);
+  assert.equal((await w.fetch(new Request("https://mix.example/combo/nothing"), env, CTX)).status, 404);
+  // 削除（config.yaml の分も、未同期のうちは画面から消える）
+  await w.fetch(post("/api/combo", { action: "delete", name: "既存" }), env, CTX);
+  const after = await (await w.fetch(new Request("https://mix.example/api/combos"), env, CTX)).json();
+  assert.deepEqual(after.combos.map((c) => c.name), ["作業用"]);
+  assert.ok(calls);
 });

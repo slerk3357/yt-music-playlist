@@ -35,6 +35,9 @@ ADD_ACTIONS = ("add", "misc", "other")
 CHANNEL_TARGET = "channel:review"
 # 昇格の承認・却下（Worker の「昇格」画面）。video = 昇格した曲の名前（songs の name）、action approve / reject
 PROMOTION_TARGET = "promotion:review"
+# 再生リストの組み合わせ（「再生リスト」画面の「お気に入り」）。video = 組み合わせの名前、action save / delete、
+# dest = 再生リストの ID をカンマでつないだもの（save のとき）。同期が config.yaml の playlist_mixes に書く
+COMBO_TARGET = "combo:save"
 # 要確認の「管理しない曲」（管理している再生リストにも入っていたため記録から外した曲）を確認済みにする。video = 動画ID、action ok
 SKIP_REVIEW_TARGET = "skip:review"
 
@@ -178,6 +181,12 @@ class Decisions:
         """まだ反映していない、昇格の却下。"""
         return [r for r in self.records.values()
                 if r.get("target") == PROMOTION_TARGET and r.get("action") == "reject" and not r.get("applied_at")]
+
+    def pending_combos(self) -> list[dict]:
+        """まだ反映していない、再生リストの組み合わせの保存・削除（決めた順）。"""
+        return sorted((r for r in self.records.values()
+                       if r.get("target") == COMBO_TARGET and r.get("action") in ("save", "delete") and not r.get("applied_at")),
+                      key=lambda r: r.get("decided_at") or "")
 
     def pending_promotion_approvals(self) -> list[dict]:
         """まだ反映していない、昇格の承認（記録するだけ。config.yaml は変えない）。"""

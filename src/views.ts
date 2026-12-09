@@ -1,6 +1,6 @@
 // 画面（pages/ の React コンポーネント）に渡すデータを作る。ページの loader（*.server.ts）から使う。
 // React に依存しない普通の関数なので、node --test でそのまま確かめられる。
-import { ADD_ACTIONS, CHANNEL_TARGET, PROMOTION_TARGET, SKIP_REVIEW_TARGET, isFixed, stateLabel } from "./decisions.js";
+import { ADD_ACTIONS, CHANNEL_TARGET, COMBO_TARGET, PROMOTION_TARGET, SKIP_REVIEW_TARGET, isFixed, stateLabel } from "./decisions.js";
 import { MAX_VIDEOS } from "./mix.js";
 
 // 同期が書き出すデータ（data/mix/suggestions.json・review.json・index.json）の形
@@ -46,6 +46,8 @@ export type MixIndex = {
   // added は videos と同じ順の、再生リストに入れた日（YYYY-MM-DD）
   playlists?: { id: string; name: string; kind?: string; videos?: string[]; added?: string[] }[];
   top_favorites?: { name: string; playlists: string[] }[];
+  // 再生リストの組み合わせ（config.yaml の playlist_mixes）
+  combos?: { name: string; playlists: string[] }[];
   // t 曲名・c チャンネル名・d 公開日（YYYY-MM-DD）・n 再生回数（上から3桁に丸めたもの）
   videos?: Record<string, { t?: string; c?: string; d?: string; n?: number }>;
 };
@@ -57,7 +59,7 @@ export type MixIndex = {
 export type CatalogVideo = { id: string; t: string; c: number; p: number[]; a: string[]; d?: string; n?: number };
 export type Catalog = {
   generatedAt: string | null;
-  playlists: { name: string; kind: string; count: number }[];
+  playlists: { id: string; name: string; kind: string; count: number }[];
   channels: string[];
   videos: CatalogVideo[];
 };
@@ -133,6 +135,28 @@ export function undecided(g: SugGroup, decisions: Decisions | null): SugItem[] {
 
 /** 決定の保存先（D1）から決定を読む。使えなければ null。 */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
+export type Combo = { name: string; playlists: string[]; pending: boolean };
+
+/**
+ * 再生リストの組み合わせ：config.yaml の分（index.combos）に、まだ同期で反映していない保存・削除（D1）を重ねたもの。
+ * 保存したらすぐにトップから再生できるようにする。管理していない再生リストは除く。
+ */
+export function effectiveCombos(index: MixIndex, decisions: Decisions | null): Combo[] {
+  const known = new Set((index.playlists || []).map((p) => p.id));
+  const out = new Map<string, Combo>();
+  for (const c of index.combos || []) out.set(c.name, { name: c.name, playlists: c.playlists.filter((id) => known.has(id)), pending: false });
+  const recs = [...(decisions?.values() || [])].filter((r) => r.target === COMBO_TARGET && !r.applied_at)
+    .sort((a, b) => String(a.decided_at).localeCompare(String(b.decided_at)));
+  for (const r of recs) {
+    if (r.action === "delete") out.delete(r.video);
+    else if (r.action === "save") {
+      const ids = String(r.dest || "").split(",").filter((id) => known.has(id));
+      if (ids.length) out.set(r.video, { name: r.video, playlists: ids, pending: true });
+    }
+  }
+  return [...out.values()].filter((c) => c.playlists.length);
+}
+
 export async function readDecisions(c: any): Promise<Decisions | null> {
   const log = c.get("decisions");
   if (!log) return null;
@@ -153,13 +177,18 @@ export function chunks(n: number) {
 const count = (groups: { items: unknown[] }[] | undefined) => (groups || []).reduce((n, g) => n + g.items.length, 0);
 
 /** メニュー */
-export function menuView({ index, sug, review }: { index: MixIndex; sug: Suggestions; review: Review }) {
+export function menuView({ index, sug, review }: { index: MixIndex; sug: Suggestions; review: Review }, decisions: Decisions | null = null) {
+  const names = new Map((index.playlists || []).map((p) => [p.id, p.name]));
   return {
     generatedAt: index.generated_at || null,
     playlists: (index.playlists || []).length,
     videos: (index.playlists || []).reduce((s, p) => s + (p.videos || []).length, 0),
     tops: (index.top_favorites || []).map((g) => ({
       name: g.name, href: `/top/${encodeURIComponent(g.name)}`, playlists: g.playlists.length,
+    })),
+    combos: effectiveCombos(index, decisions).map((g) => ({
+      name: g.name, href: `/combo/${encodeURIComponent(g.name)}`, pending: g.pending,
+      playlists: g.playlists.map((id) => names.get(id) || id),
     })),
     counts: {
       suggestions: count(sug.groups), hand: count(sug.hand), review: (review.items || []).length, cleanup: count(sug.cleanup),
@@ -383,7 +412,7 @@ export function catalogView(index: MixIndex): Catalog {
   });
   return {
     generatedAt: index.generated_at || null,
-    playlists: playlists.map((p) => ({ name: p.name, kind: p.kind || "other", count: (p.videos || []).length })),
+    playlists: playlists.map((p) => ({ id: p.id, name: p.name, kind: p.kind || "other", count: (p.videos || []).length })),
     channels,
     videos: [...byId.values()],
   };

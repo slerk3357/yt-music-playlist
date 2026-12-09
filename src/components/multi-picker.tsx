@@ -98,3 +98,93 @@ export function MultiPicker({ label, all, options, value, onChange }: {
     </div>
   );
 }
+
+export type SingleOption = { value: string; label: string; group?: string; note?: string };
+
+/**
+ * 1つだけ選ぶ、検索できる選択欄（再生リスト・チャンネル・項目を選ぶところで使う）。
+ * 開くと上の入力欄で候補を絞り込める。group を付けた候補は、見出しごとにまとめて表示する。
+ */
+export function SearchSelect({ label, placeholder, options, value, onChange, disabled, className }: {
+  label: string; // aria-label と検索欄の案内
+  placeholder: string; // 何も選んでいないときの表示
+  options: SingleOption[];
+  value: string;
+  onChange: (v: string) => void;
+  disabled?: boolean;
+  className?: string;
+}) {
+  const [open, setOpen] = useState(false);
+  const [q, setQ] = useState('');
+  const box = useRef<HTMLDivElement>(null);
+  const input = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    input.current?.focus();
+    const onDown = (e: MouseEvent) => box.current && !box.current.contains(e.target as Node) && setOpen(false);
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setOpen(false);
+    window.addEventListener('mousedown', onDown);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('mousedown', onDown);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [open]);
+  const current = options.find((o) => o.value === value);
+  const shown = useMemo(() => {
+    const words = norm(q).split(/\s+/).filter(Boolean);
+    return options.filter((o) => words.every((w) => norm(`${o.label} ${o.group || ''}`).includes(w)));
+  }, [options, q]);
+  const pick = (v: string) => {
+    onChange(v);
+    setOpen(false);
+    setQ('');
+  };
+  let lastGroup: string | undefined;
+  return (
+    <div ref={box} className={`relative min-w-0 ${className || ''}`}>
+      <button
+        type="button"
+        disabled={disabled}
+        onClick={() => setOpen((o) => !o)}
+        aria-expanded={open}
+        aria-label={label}
+        className="border-input dark:bg-input/30 flex h-8 w-full items-center gap-2 rounded-md border bg-transparent px-3 text-left text-sm shadow-xs disabled:opacity-50"
+      >
+        <span className={`min-w-0 flex-1 truncate ${current ? '' : 'text-muted-foreground'}`}>{current?.label ?? placeholder}</span>
+        <ChevronDown className="text-muted-foreground size-4 shrink-0" />
+      </button>
+      {open && (
+        <div className="bg-card text-card-foreground absolute z-30 mt-1 w-full min-w-64 rounded-lg border p-2 shadow-lg">
+          <div className="relative mb-2">
+            <Search className="text-muted-foreground pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2" aria-hidden />
+            <Input ref={input} type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder={`${label}を検索`} className="pl-8" aria-label={`${label}を検索`} />
+          </div>
+          <ul className="max-h-72 overflow-y-auto text-sm" role="listbox">
+            {shown.map((o) => {
+              const head = o.group && o.group !== lastGroup ? o.group : null;
+              lastGroup = o.group;
+              return (
+                <li key={o.value}>
+                  {head && <div className="text-muted-foreground px-2 pt-2 pb-1 text-xs font-medium">{head}</div>}
+                  <button
+                    type="button"
+                    role="option"
+                    aria-selected={o.value === value}
+                    onClick={() => pick(o.value)}
+                    className="hover:bg-accent aria-selected:bg-secondary flex w-full items-center gap-2 rounded px-2 py-1.5 text-left"
+                  >
+                    <span className="min-w-0 flex-1 truncate">{o.label}</span>
+                    {o.note && <span className="text-muted-foreground shrink-0 text-xs">{o.note}</span>}
+                    {o.value === value && <Check className="size-4 shrink-0" />}
+                  </button>
+                </li>
+              );
+            })}
+            {shown.length === 0 && <li className="text-muted-foreground px-2 py-3 text-center">見つかりません</li>}
+          </ul>
+        </div>
+      )}
+    </div>
+  );
+}

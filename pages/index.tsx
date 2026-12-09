@@ -1,6 +1,6 @@
 // メニュー：ミックスを開くリンクと、管理画面への入り口
 import { Link } from '@void/react';
-import { ArrowUpCircle, ClipboardCheck, Eraser, FileText, Hand, ListChecks, ListMusic, ListPlus, MonitorPlay, Shuffle, Star } from 'lucide-react';
+import { ArrowUpCircle, Layers, ClipboardCheck, Eraser, FileText, Hand, ListChecks, ListMusic, ListPlus, MonitorPlay, Shuffle, Star } from 'lucide-react';
 import { AppLink } from '../src/components/app-link';
 import type { ReactNode } from 'react';
 import { Alert, AlertDescription, AlertTitle } from '../src/components/ui/alert';
@@ -49,7 +49,7 @@ function ManageLink({ href, icon, label, count, unit }: { href: string; icon: Re
   );
 }
 
-export default function Menu({ generatedAt, playlists, videos, tops, counts, skip }: Props) {
+export default function Menu({ generatedAt, playlists, videos, tops, combos, counts, skip }: Props) {
   return (
     <>
       <PageHeader title="オリジナルミックス">
@@ -99,6 +99,27 @@ export default function Menu({ generatedAt, playlists, videos, tops, counts, ski
           <span className="flex-1 font-medium">再生リスト（曲を選んで一時リストを作る）</span>
           <span className="text-muted-foreground text-xs">曲を検索して選ぶ</span>
         </Link>
+      </section>
+
+      <section className="mt-8">
+        <h2 className="text-muted-foreground mb-2 text-sm font-semibold">お気に入りの再生リストの組み合わせ</h2>
+        <div className="space-y-2">
+          {combos.length ? (
+            combos.map((g) => (
+              <MixLink
+                key={g.href}
+                href={g.href}
+                icon={<Layers className="size-5" />}
+                label={g.name}
+                note={`${g.playlists.join('、')}${g.pending ? '（未同期）' : ''}`}
+              />
+            ))
+          ) : (
+            <p className="text-muted-foreground text-sm">
+              なし（「<Link href="/builder" className="underline underline-offset-4">再生リスト</Link>」で再生リストを選んで「お気に入り」から保存できます）
+            </p>
+          )}
+        </div>
       </section>
 
       <section className="mt-8">

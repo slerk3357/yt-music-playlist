@@ -60,8 +60,15 @@ def build(cfg: Config, ledger: Ledger, generated_at: str, views=None, catalog=No
                [sp.get("playlist") for sp in e.get("specials") or []]
         pids = [r["id"] for r in refs if isinstance(r, dict) and r.get("id") in included]
         groups.append({"name": e["name"], "playlists": list(dict.fromkeys(pids))})
+    # 再生リストの組み合わせ（config.yaml の playlist_mixes。「再生リスト」画面の「お気に入り」で保存したもの）
+    combos = []
+    for m in cfg.list("playlist_mixes"):
+        if not isinstance(m, dict) or not m.get("name"):
+            continue
+        pids = [p["id"] for p in m.get("playlists") or [] if isinstance(p, dict) and p.get("id") in included]
+        combos.append({"name": str(m["name"]), "playlists": list(dict.fromkeys(pids))})
     return {"version": 1, "generated_at": generated_at, "playlists": playlists, "top_favorites": groups,
-            "videos": dict(sorted(videos.items()))}
+            "combos": combos, "videos": dict(sorted(videos.items()))}
 
 
 def write(path: Path, index: dict) -> None:
@@ -74,6 +81,9 @@ def write(path: Path, index: dict) -> None:
     lines += ["  ],", '  "top_favorites": [']
     gs = [json.dumps(g, ensure_ascii=False, separators=(",", ":")) for g in index["top_favorites"]]
     lines += [f"    {g}{',' if n < len(gs) - 1 else ''}" for n, g in enumerate(gs)]
+    lines += ["  ],", '  "combos": [']
+    cs = [json.dumps(g, ensure_ascii=False, separators=(",", ":")) for g in index.get("combos", [])]
+    lines += [f"    {g}{',' if n < len(cs) - 1 else ''}" for n, g in enumerate(cs)]
     lines += ["  ],", '  "videos": {']
     vs = [f"{json.dumps(k)}:{json.dumps(v, ensure_ascii=False, separators=(',', ':'))}" for k, v in index.get("videos", {}).items()]
     lines += [f"    {v}{',' if n < len(vs) - 1 else ''}" for n, v in enumerate(vs)]

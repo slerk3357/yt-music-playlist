@@ -47,6 +47,10 @@ export const CHANNEL_ACTIONS = ["watch", "keep", "none"];
 export const SKIP_REVIEW_TARGET = "skip:review";
 // 昇格の承認・却下（「昇格」の画面）。video = 昇格した曲の名前（config.yaml の songs の name）
 export const PROMOTION_TARGET = "promotion:review";
+// 再生リストの組み合わせ（「再生リスト」画面の「お気に入り」）。video = 組み合わせの名前、action save / delete、
+// dest = 再生リストの ID をカンマでつないだもの。同期が config.yaml の playlist_mixes に書く
+export const COMBO_TARGET = "combo:save";
+export const COMBO_NAME_MAX = 60;
 export const TIERS = ["top_favorites", "favorites", "occasional"];
 const CHANNEL_RE = /^UC[0-9A-Za-z_-]{22}$/;
 
@@ -54,6 +58,7 @@ export function validIds(target, video) {
   if (target === CHANNEL_TARGET) return CHANNEL_RE.test(String(video || ""));
   if (target === SKIP_REVIEW_TARGET) return /^[0-9A-Za-z_-]{11}$/.test(String(video || ""));
   if (target === PROMOTION_TARGET) return typeof video === "string" && video.trim() !== "" && video.length <= 200;
+  if (target === COMBO_TARGET) return typeof video === "string" && video.trim() === video && video !== "" && video.length <= COMBO_NAME_MAX;
   return ID_RE.test(String(target || "")) && /^[0-9A-Za-z_-]{11}$/.test(String(video || ""));
 }
 
@@ -130,6 +135,19 @@ export class DecisionLog {
     return { ok: true, record: rec };
   }
 
+  /** 再生リストの組み合わせを保存する（save。ids は再生リストの ID）・消す（delete）。info は {by}。 */
+  async decideCombo(name, action, ids = [], info = {}) {
+    if (!validIds(COMBO_TARGET, name)) return { ok: false, status: 400, error: `名前は1〜${COMBO_NAME_MAX}文字で、前後に空白を入れないでください` };
+    if (!["save", "delete"].includes(action)) return { ok: false, status: 400, error: "action は save / delete のどちらかです" };
+    if (action === "save" && !ids.length) return { ok: false, status: 400, error: "再生リストを選んでください" };
+    const rec = {
+      target: COMBO_TARGET, video: name, target_name: "再生リストの組み合わせ", title: name, channel: null, action,
+      dest: action === "save" ? ids.join(",") : null, dest_name: null, decided_at: this.now(), by: info.by ?? null,
+    };
+    await this.repo.put(rec);
+    return { ok: true, record: rec };
+  }
+
   /** 昇格を承認する（approve）・却下する（reject）・取り消す（none）。反映済みの却下は戻せない。info は {playlist, by}。 */
   async decidePromotion(name, action, info = {}) {
     if (!validIds(PROMOTION_TARGET, name)) return { ok: false, status: 400, error: "曲名が正しくありません" };
@@ -191,6 +209,10 @@ const TIER_LABEL = { top_favorites: "特にお気に入り", favorites: "お気�
 
 export function stateLabel(rec) {
   if (!rec || rec.action === "none") return "";
+  if (rec.target === COMBO_TARGET) {
+    if (rec.action === "delete") return rec.applied_at ? "削除済み" : "削除（次回の同期で config.yaml から消す）";
+    return rec.applied_at ? "保存済み" : "保存（次回の同期で config.yaml に記録）";
+  }
   if (rec.target === PROMOTION_TARGET) {
     if (rec.action === "approve") return rec.applied_at ? "承認済み" : "承認（次回の同期で記録）";
     if (rec.action !== "reject") return "";

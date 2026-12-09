@@ -5,6 +5,7 @@ import { Button } from '../src/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../src/components/ui/card';
 import { Input } from '../src/components/ui/input';
 import { NativeSelect } from '../src/components/ui/native-select';
+import { SearchSelect } from '../src/components/multi-picker';
 import { PageHeader, asOf } from '../src/components/page-header';
 import type { Props } from './review.server';
 
@@ -94,16 +95,18 @@ function ChannelActions({ it, entries }: { it: Item; entries: Entry[] }) {
   return (
     <div className="mt-2 space-y-2 rounded-lg border p-3">
       <div className="grid gap-2 sm:grid-cols-2">
-        <NativeSelect value={target} onChange={(e) => setTarget(e.target.value)} aria-label="追加先の項目" disabled={state.busy}>
-          <option value={NEW}>新しい項目を作る</option>
-          {TIERS.map((t) => (
-            <optgroup key={t.key} label={t.label}>
-              {entries.filter((e) => e.tier === t.key).map((e) => (
-                <option key={e.name} value={e.name}>「{e.name}」に足す</option>
-              ))}
-            </optgroup>
-          ))}
-        </NativeSelect>
+        <SearchSelect
+          label="追加先の項目"
+          placeholder="追加先の項目"
+          value={target}
+          onChange={setTarget}
+          disabled={state.busy}
+          options={[
+            { value: NEW, label: '新しい項目を作る' },
+            ...TIERS.flatMap((t) => entries.filter((e) => e.tier === t.key)
+              .map((e) => ({ value: e.name, label: `「${e.name}」に足す`, group: t.label }))),
+          ]}
+        />
         {target === NEW && (
           <NativeSelect value={tier} onChange={(e) => setTier(e.target.value)} aria-label="分類" disabled={state.busy}>
             {TIERS.map((t) => <option key={t.key} value={t.key}>{t.label}</option>)}

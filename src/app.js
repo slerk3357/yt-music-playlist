@@ -10,7 +10,7 @@ import {
   MAX_VIDEOS, YT_PACKAGE, escapeHtml, intentUrl, musicUrl, parseWatchRedirect, pickMix, watchVideosUrl,
 } from "./mix.js";
 import {
-  EMPTY_REVIEW, EMPTY_SUGGESTIONS, catalogView, handIndex, handPending, managedIds, readDecisions, suggestionIndex,
+  EMPTY_REVIEW, EMPTY_SUGGESTIONS, catalogView, effectiveCombos, handIndex, handPending, managedIds, readDecisions, suggestionIndex,
   undecided,
 } from "./views.ts";
 
@@ -125,7 +125,9 @@ function fallbackPage(c, q, ids) {
 /** GET /random・/playlists?k=3・/top/<name> ミックス（YouTube Music の一時リストへ 302） */
 export async function mixRoute(c, mode) {
   const q = query(c);
-  const mix = pickMix(c.get("data").index, mode, { ...q, name: c.req.param("name") });
+  const index = c.get("data").index;
+  const combos = mode === "combo" ? effectiveCombos(index, await readDecisions(c)) : undefined;
+  const mix = pickMix(index, mode, { ...q, name: c.req.param("name"), combos });
   if (mix.error) return wantsJson(q) ? json(mix, mix.status) : text(mix.error, mix.status);
   if (mix.videos.length === 0) return text("対象の曲がありません", 404);
   // to=youtube なら watch_videos をそのまま開く。それ以外は YouTube Music の一時リスト（作れなければ選ぶ画面）
@@ -305,6 +307,31 @@ export async function reviewChannelRoute(c) {
     name: item.name || null, tier: body.tier, entry: body.entry, by: c.get("email") || null,
   });
   if (!r.ok) return json({ error: r.error, record: r.record ?? null }, r.status);
+  return json({ record: r.record, label: stateLabel(r.record) });
+}
+
+/** GET /api/combos 再生リストの組み合わせ（保存してまだ同期していないものも含む）[{name, playlists: [ID], pending}] */
+export async function combosRoute(c) {
+  return json({ combos: effectiveCombos(c.get("data").index, await readDecisions(c)) });
+}
+
+/** POST /api/combo 再生リストの組み合わせを保存・削除する {name, playlists: [ID], action: save|delete}（次の同期で config.yaml へ） */
+export async function comboRoute(c) {
+  const log = c.get("decisions");
+  if (!log) return json({ error: "決定の保存先（D1）が使えません" }, 503);
+  if (c.req.header("Origin") !== new URL(c.req.url).origin) return json({ error: "送信元が違います" }, 403);
+  if (!String(c.req.header("Content-Type") || "").startsWith("application/json")) {
+    return json({ error: "JSON で送ってください" }, 415);
+  }
+  const body = (await c.req.json().catch(() => null)) || {};
+  const name = typeof body.name === "string" ? body.name.trim() : "";
+  const known = new Set((c.get("data").index.playlists || []).map((p) => p.id));
+  const ids = Array.isArray(body.playlists) ? [...new Set(body.playlists.map(String))] : [];
+  if (body.action === "save" && ids.some((id) => !known.has(id))) {
+    return json({ error: "管理していない再生リストが含まれています（ページを読み込み直してください）" }, 400);
+  }
+  const r = await log.decideCombo(name, body.action, ids, { by: c.get("email") || null });
+  if (!r.ok) return json({ error: r.error }, r.status);
   return json({ record: r.record, label: stateLabel(r.record) });
 }
 

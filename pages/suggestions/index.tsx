@@ -5,7 +5,7 @@ import { Alert, AlertDescription, AlertTitle } from '../../src/components/ui/ale
 import { Badge } from '../../src/components/ui/badge';
 import { Button } from '../../src/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../../src/components/ui/card';
-import { NativeSelect } from '../../src/components/ui/native-select';
+import { SearchSelect } from '../../src/components/multi-picker';
 import { Switch } from '../../src/components/ui/switch';
 import { PageHeader, asOf } from '../../src/components/page-header';
 import { AppLink } from '../../src/components/app-link';
@@ -89,20 +89,15 @@ function ItemRow({ g, it, misc, dests, state, onChange, hidden }: {
             </Button>
             {choices.length > 0 && (
               <span className="flex max-w-full min-w-0 items-center gap-1">
-                <NativeSelect
+                <SearchSelect
+                  label="別の再生リスト"
+                  placeholder="別の再生リストへ…"
+                  options={choices.map((d) => ({ value: d.id, label: d.name }))}
                   value={dest}
-                  onChange={(e) => setDest(e.target.value)}
+                  onChange={setDest}
                   disabled={off}
-                  aria-label="別の再生リストに追加"
-                  className="w-44 min-w-0 shrink"
-                >
-                  <option value="">別の再生リストへ…</option>
-                  {choices.map((d) => (
-                    <option key={d.id} value={d.id}>
-                      {d.name}
-                    </option>
-                  ))}
-                </NativeSelect>
+                  className="w-44 shrink"
+                />
                 <Button
                   size="sm"
                   variant="secondary"

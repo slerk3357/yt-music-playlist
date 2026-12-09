@@ -63,6 +63,14 @@ export function pickMix(index, mode, params = {}, rand = cryptoRandom) {
     const pls = g.playlists.map((id) => byId.get(id)).filter(Boolean);
     return { title: `${g.name} ミックス`, playlists: pls.map((p) => p.name), videos: sample(unionVideos(pls), n, rand) };
   }
+  if (mode === "combo") {
+    // 再生リストの組み合わせ（params.combos は保存してまだ同期していないものも含めた一覧）
+    const g = (params.combos || []).find((x) => x.name === (params.name ?? ""));
+    if (!g) return { error: `再生リストの組み合わせ「${params.name ?? ""}」が見つかりません`, status: 404 };
+    const byId = new Map((index.playlists || []).map((p) => [p.id, p]));
+    const pls = g.playlists.map((id) => byId.get(id)).filter(Boolean);
+    return { title: `${g.name}（組み合わせ）`, playlists: pls.map((p) => p.name), videos: sample(unionVideos(pls), n, rand) };
+  }
   return { error: `不明なミックスの種類です: ${mode}`, status: 404 };
 }
 
