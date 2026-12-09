@@ -4,7 +4,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 
 const file = process.env.FAKE_CF_STATE;
 const load = () => (existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : {
-  workers: [], apps: [], tokens: [{ id: "tok1", name: "yt-playlist-sync", client_id: "cid.access" }], secrets: {}, calls: [], n: 0,
+  workers: [], apps: [], policies: [], tokens: [{ id: "tok1", name: "yt-playlist-sync", client_id: "cid.access" }], secrets: {}, calls: [], n: 0,
 });
 
 globalThis.fetch = async (url, init = {}) => {
@@ -40,9 +40,33 @@ globalThis.fetch = async (url, init = {}) => {
   }
   if ((m = /^\/accounts\/acc1\/access\/apps\/(\w+)$/.exec(path)) && method === "PUT") {
     const prev = st.apps.find((a) => a.id === m[1]) || {};
-    const app = { ...body, aud: prev.aud || "aud-old" };
+    // アプリの中に書いた（レガシーの）ポリシーは、ID の一覧で置き換えても残るものとして扱う（消すのは DELETE）
+    const legacy = (prev.policies || []).filter((p) => p.name);
+    const app = { ...body, aud: prev.aud || "aud-old", policies: [...(body.policies || []), ...legacy] };
     st.apps = st.apps.map((a) => (a.id === m[1] ? app : a));
     return ok(app);
+  }
+  // 再利用できるポリシー
+  if (path === "/accounts/acc1/access/policies" && method === "GET") return ok(st.policies || []);
+  if (path === "/accounts/acc1/access/policies" && method === "POST") {
+    const p = { ...body, id: `pol${++st.n}`, reusable: true };
+    st.policies = [...(st.policies || []), p];
+    return ok(p);
+  }
+  if ((m = /^\/accounts\/acc1\/access\/policies\/(\w+)$/.exec(path)) && method === "PUT") {
+    const p = { ...body, id: m[1], reusable: true };
+    st.policies = (st.policies || []).map((x) => (x.id === m[1] ? p : x));
+    return ok(p);
+  }
+  // アプリのポリシー（再利用できるものは ID で付く。中に書いたもの＝レガシー）
+  if ((m = /^\/accounts\/acc1\/access\/apps\/(\w+)\/policies$/.exec(path)) && method === "GET") {
+    const app = st.apps.find((a) => a.id === m[1]) || {};
+    return ok((app.policies || []).map((p) => (p.id && !p.name ? { ...(st.policies || []).find((x) => x.id === p.id), reusable: true }
+      : { ...p, reusable: false })));
+  }
+  if ((m = /^\/accounts\/acc1\/access\/apps\/(\w+)\/policies\/(\w+)$/.exec(path)) && method === "DELETE") {
+    st.apps = st.apps.map((a) => (a.id === m[1] ? { ...a, policies: (a.policies || []).filter((p) => p.id !== m[2]) } : a));
+    return ok({ id: m[2] });
   }
   if (path === "/accounts/acc1/access/service_tokens" && method === "POST") {
     const t = { id: `tok${++st.n}`, name: body.name, client_id: "cid.access", client_secret: "csecret" };

@@ -101,7 +101,7 @@ Google Cloud の OAuth 設定の代わりに、Google Apps Script で「YouTube 
    - 作成すると表示されるトークンを控えます（一度しか表示されません）。
 4. **同期用のサービストークン:** Zero Trust → Access controls → Service credentials → Service Tokens で、サービストークンを1つ作ります（名前は例えば `yt-playlist-sync`、期間は **Non-expiring（無期限）** を選べます）。表示される Client ID と Client Secret を控えます（Secret は作ったときにしか表示されません）。
    - 毎日の同期がミックスAPIの決定を読むとき（と、デプロイ後の起動確認）に、Access を通るために使います。
-   - **ポリシーの設定は不要です。** 「deploy-worker」が、このトークン（Client ID で探す）を Access の Service Auth ポリシーに入れ、Worker にも登録します。トークンを作り直したら、Secrets を更新して「deploy-worker」を実行してください。
+   - **ポリシーの設定は不要です。** 「deploy-worker」が、このトークン（Client ID で探す）を Access の Service Auth ポリシーに入れ、Worker にも登録します。Access のポリシーは、アカウントに置く「再利用できるポリシー」（`yt-music-playlist-mix: ログイン（…）`・`yt-music-playlist-mix: 同期用のサービストークン`）として作り、アプリに付けます。以前の版がアプリの中に作ったポリシー（ダッシュボードで「レガシー」と表示）は、次のデプロイで置き換えて消します。トークンを作り直したら、Secrets を更新して「deploy-worker」を実行してください。
    - このトークンだけでは同期用 API は使えません（GitHub の OIDC トークンも必要）。画面や「追加」「却下」にも使えません。
 
 ### 4. GitHub に登録

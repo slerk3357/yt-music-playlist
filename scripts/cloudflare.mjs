@@ -117,25 +117,57 @@ async function syncTokenId(acc) {
  *   Worker は、このトークンでは画面や「追加」「却下」を使わせない（メールアドレスのある認証だけ）。
  *   /api/sync/… は、さらに GitHub の OIDC トークンでも確かめる。
  */
-function mainApp(acc, workerId, tokenId) {
+// ポリシーは、アカウントに1つずつ置く「再利用できるポリシー」にする（アプリの中に置くポリシーは、ダッシュボードで「レガシー」）。
+// ほかのアプリのポリシーと見分けられるよう、名前に Worker の名前を付ける
+const LOGIN_POLICY = `${WORKER}: ログイン（この Cloudflare アカウントのメンバー）`;
+const SYNC_POLICY = `${WORKER}: 同期用のサービストークン`;
+// 以前、アプリの中に作っていた（レガシーの）ポリシーの名前
+const LEGACY_POLICY_NAMES = ["ログイン（この Cloudflare アカウントのメンバー）", "同期用のサービストークン"];
+
+function policyBodies(acc, tokenId) {
   // ALLOWED_EMAILS による絞り込みは Worker 側で行う（Access ではアカウントのメンバーかどうかだけを見る）
-  const loginPolicy = {
-    name: "ログイン（この Cloudflare アカウントのメンバー）",
-    decision: "allow",
-    include: [{ cloudflare_account_member: { account_id: acc } }],
-    precedence: 1,
-  };
+  return [
+    { name: LOGIN_POLICY, decision: "allow", include: [{ cloudflare_account_member: { account_id: acc } }] },
+    { name: SYNC_POLICY, decision: "non_identity", include: [{ service_token: { token_id: tokenId } }] },
+  ];
+}
+
+/** 再利用できるポリシーを名前で探して、作るか上書きする。ID を返す。 */
+async function ensurePolicies(acc, bodies) {
+  const existing = (await cf("GET", `/accounts/${acc}/access/policies?per_page=100`)) || [];
+  const ids = [];
+  for (const body of bodies) {
+    const found = existing.find((p) => p.name === body.name && p.reusable !== false);
+    const saved = found
+      ? await cf("PUT", `/accounts/${acc}/access/policies/${found.id}`, body)
+      : await cf("POST", `/accounts/${acc}/access/policies`, body);
+    ids.push(saved?.id || found?.id);
+  }
+  return ids;
+}
+
+function mainApp(workerId, policyIds) {
   return {
     name: APP_NAME,
     type: "self_hosted",
     destinations: [{ type: "worker", worker_id: workerId }],
     session_duration: "720h",
     app_launcher_visible: false,
-    policies: [
-      loginPolicy,
-      { name: "同期用のサービストークン", decision: "non_identity", include: [{ service_token: { token_id: tokenId } }], precedence: 2 },
-    ],
+    // 再利用できるポリシーを ID で付ける（precedence は評価の順）
+    policies: policyIds.map((id, i) => ({ id, precedence: i + 1 })),
   };
+}
+
+/** アプリに残っている、以前の（アプリの中に作った・レガシーの）ポリシーを消す。 */
+async function removeLegacyPolicies(acc, appId) {
+  const list = (await cf("GET", `/accounts/${acc}/access/apps/${appId}/policies`).catch(() => [])) || [];
+  let n = 0;
+  for (const p of list) {
+    if (p.reusable === true || !LEGACY_POLICY_NAMES.includes(p.name)) continue;
+    await cf("DELETE", `/accounts/${acc}/access/apps/${appId}/policies/${p.id}`).catch(() => null);
+    n++;
+  }
+  if (n) console.log(`以前のアプリ単位の（レガシーの）ポリシーを ${n} 件消しました`);
 }
 
 async function putApp(acc, existing, body) {
@@ -171,7 +203,9 @@ async function finish() {
   // Access：ログインと同期用のサービストークン（Worker 全体。/api/sync/ も Access の内側）
   let app;
   try {
-    app = await putApp(acc, await findApp(acc, APP_NAME), mainApp(acc, worker.id, tokenId));
+    const policyIds = await ensurePolicies(acc, policyBodies(acc, tokenId));
+    app = await putApp(acc, await findApp(acc, APP_NAME), mainApp(worker.id, policyIds));
+    await removeLegacyPolicies(acc, app.id);
     const old = await findApp(acc, OLD_SYNC_APP_NAME);
     if (old) await cf("DELETE", `/accounts/${acc}/access/apps/${old.id}`);
   } catch (e) {

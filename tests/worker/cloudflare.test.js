@@ -39,7 +39,11 @@ test("デプロイ時の Cloudflare の自動設定：Access（ログイン・�
   // void deploy で Worker ができた。以前の版の「/api/sync/ の素通し」のアプリも残っている
   const st = JSON.parse(readFileSync(join(dir, "cf.json"), "utf8"));
   st.workers = [{ id: "w1", name: "yt-music-playlist-mix" }];
-  st.apps = [{ id: "old", name: "yt-music-playlist-mix 同期用API（Worker が GitHub の OIDC で確かめる）" }];
+  st.apps = [{ id: "old", name: "yt-music-playlist-mix 同期用API（Worker が GitHub の OIDC で確かめる）" },
+    // 以前の版が作った、アプリの中のポリシー（ダッシュボードで「レガシー」）
+    { id: "app0", name: "yt-music-playlist-mix", aud: "aud-0", policies: [
+      { id: "leg1", name: "ログイン（この Cloudflare アカウントのメンバー）", decision: "allow", include: [] },
+      { id: "leg2", name: "同期用のサービストークン", decision: "non_identity", include: [] }] }];
   writeFileSync(join(dir, "cf.json"), JSON.stringify(st));
   r = run("finish", dir);
   assert.deepEqual(r.state.secrets, {
@@ -52,13 +56,20 @@ test("デプロイ時の Cloudflare の自動設定：Access（ログイン・�
   assert.equal(r.state.apps.length, 1);                                             // 素通しのアプリは消す
   const [main] = r.state.apps;
   assert.deepEqual(main.destinations, [{ type: "worker", worker_id: "w1" }]);        // /api/sync/ も含めて Worker 全体
-  assert.deepEqual(main.policies.map((p) => p.decision), ["allow", "non_identity"]);
-  assert.deepEqual(main.policies[0].include, [{ cloudflare_account_member: { account_id: "acc1" } }]);   // このアカウントのメンバー
-  assert.deepEqual(main.policies[1].include, [{ service_token: { token_id: "tok1" } }]);
+  // ポリシーは再利用できるもの（アカウントに置く）を ID で付け、レガシーのものは消す
+  assert.match(r.out, /レガシーの）ポリシーを 2 件消しました/);
+  assert.deepEqual(main.policies.map((p) => Object.keys(p).sort()), [["id", "precedence"], ["id", "precedence"]]);
+  const pol = main.policies.map((p) => r.state.policies.find((x) => x.id === p.id));
+  assert.deepEqual(pol.map((p) => p.decision), ["allow", "non_identity"]);
+  assert.deepEqual(pol.map((p) => p.name), ["yt-music-playlist-mix: ログイン（この Cloudflare アカウントのメンバー）",
+    "yt-music-playlist-mix: 同期用のサービストークン"]);
+  assert.deepEqual(pol[0].include, [{ cloudflare_account_member: { account_id: "acc1" } }]);   // このアカウントのメンバー
+  assert.deepEqual(pol[1].include, [{ service_token: { token_id: "tok1" } }]);
   assert.equal(JSON.parse(readFileSync(DEPLOYMENT, "utf8")).url, "https://yt-music-playlist-mix.me.workers.dev");
   // 2回目も作り直さない。ALLOWED_EMAILS を消したら、Worker 側の絞り込みもなくす
   r = run("finish", dir, { ALLOWED_EMAILS: "" });
   assert.equal(r.state.apps.length, 1);
+  assert.equal(r.state.policies.length, 2);                                          // ポリシーも作り直さない（上書き）
   assert.equal(r.state.secrets.ALLOWED_EMAILS, undefined);
 });
 
