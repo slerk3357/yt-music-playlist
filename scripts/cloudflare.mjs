@@ -146,7 +146,30 @@ async function ensurePolicies(acc, bodies) {
   return ids;
 }
 
-function mainApp(workerId, policyIds) {
+/**
+ * ログインに使う ID プロバイダー：「Cloudflare」（Cloudflare アカウントでのログイン。type cloudflare）だけ。
+ * 読むには API トークンに「Access: Organizations, Identity Providers, and Groups Read」が要る。
+ * 読めない・ないときは null（すべての ID プロバイダーを受け入れたまま。警告を出す）。
+ */
+async function cloudflareIdp(acc) {
+  let list;
+  try {
+    list = (await cf("GET", `/accounts/${acc}/access/identity_providers?per_page=100`)) || [];
+  } catch (e) {
+    console.log(`::warning::ID プロバイダーの一覧を読めませんでした（${e.message}）。API トークンに「Access: Organizations, Identity Providers, and Groups Read」を足してください。`
+      + "それまでは、ログイン方法を「Cloudflare」だけに絞らず、インスタント認証も使いません");
+    return null;
+  }
+  const idp = list.find((p) => p.type === "cloudflare");
+  if (!idp) {
+    console.log("::warning::ID プロバイダー「Cloudflare」がありません。Zero Trust → Integrations → Identity providers で「Cloudflare」を追加してください。"
+      + "それまでは、ログイン方法を絞らず、インスタント認証も使いません");
+    return null;
+  }
+  return idp;
+}
+
+function mainApp(workerId, policyIds, idp) {
   return {
     name: APP_NAME,
     type: "self_hosted",
@@ -155,6 +178,8 @@ function mainApp(workerId, policyIds) {
     app_launcher_visible: false,
     // 再利用できるポリシーを ID で付ける（precedence は評価の順）
     policies: policyIds.map((id, i) => ({ id, precedence: i + 1 })),
+    // ログイン方法は「Cloudflare」だけ。1つだけなので、選ぶ画面を出さずにそのログインへ進む（インスタント認証）
+    ...(idp ? { allowed_idps: [idp.id], auto_redirect_to_identity: true } : { allowed_idps: [], auto_redirect_to_identity: false }),
   };
 }
 
@@ -202,9 +227,11 @@ async function finish() {
 
   // Access：ログインと同期用のサービストークン（Worker 全体。/api/sync/ も Access の内側）
   let app;
+  let idp = null;
   try {
     const policyIds = await ensurePolicies(acc, policyBodies(acc, tokenId));
-    app = await putApp(acc, await findApp(acc, APP_NAME), mainApp(worker.id, policyIds));
+    idp = await cloudflareIdp(acc);
+    app = await putApp(acc, await findApp(acc, APP_NAME), mainApp(worker.id, policyIds, idp));
     await removeLegacyPolicies(acc, app.id);
     const old = await findApp(acc, OLD_SYNC_APP_NAME);
     if (old) await cf("DELETE", `/accounts/${acc}/access/apps/${old.id}`);
@@ -212,7 +239,8 @@ async function finish() {
     fail(`Access を設定できませんでした: ${e.message}。Cloudflare Zero Trust をまだ始めていなければ、ダッシュボードの Zero Trust を一度開いてチーム名を決め、Free プランで始めてください。`
       + "API トークンに Access の権限があるかも確認してください（README のセットアップ）");
   }
-  console.log(`Access を設定しました: ログインはこのアカウントのメンバー${emails().length ? `（さらに Worker で ${emails().length} 件のアドレスに限る）` : ""}、同期用のサービストークン 1 件`);
+  console.log(`Access を設定しました: ログインはこのアカウントのメンバー${emails().length ? `（さらに Worker で ${emails().length} 件のアドレスに限る）` : ""}、同期用のサービストークン 1 件`
+    + (idp ? `。ログイン方法は「${idp.name}」だけ（インスタント認証）` : ""));
   // Access の JWT を Worker が確かめるための値（静的ファイルを持つ Worker には ctx.access が渡らないため）
   const team = await cf("GET", `/accounts/${acc}/access/organizations`).then((o) => o?.auth_domain || "").catch(() => "");
   if (!team) console.log("::warning::Zero Trust のチームのドメインを読めませんでした（Worker は JWT の発行元から判断します）");

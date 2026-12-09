@@ -96,12 +96,12 @@ Google Cloud の OAuth 設定の代わりに、Google Apps Script で「YouTube 
 1. **workers.dev のサブドメイン:** [Cloudflare のダッシュボード](https://dash.cloudflare.com/) で Workers & Pages を一度開き、サブドメイン（`<名前>.workers.dev`）を決めます（決めてあれば不要）。
 2. **Zero Trust を始める:** ダッシュボードの Zero Trust を一度開き、チーム名を決めて **Free** プランで始めます（始めてあれば不要）。ログインには **Cloudflare アカウント**を使います。新しく作った組織では最初から使えます（Integrations → Identity providers に「Cloudflare」があり、Restrict to account members が有効）。ない場合（古い組織など）は、そこで「Cloudflare」を追加し、Restrict to account members を有効にしてください。
 3. **API トークン:** [このリンク](https://dash.cloudflare.com/profile/api-tokens?permissionGroupKeys=%5B%7B%22key%22%3A%22workers_scripts%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22d1%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22account_settings%22%2C%22type%22%3A%22read%22%7D%2C%7B%22key%22%3A%22access%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22access_acct%22%2C%22type%22%3A%22read%22%7D%5D&accountId=*&zoneId=all&name=yt-music-playlist-deploy) を開くと、必要な権限が入力済みのトークン作成画面になります。
-   - 権限が次の5つになっていることを確かめます（足りなければ追加）：Workers Scripts **Edit**、D1 **Edit**、Account Settings **Read**、Access: Apps and Policies **Edit**、Access: Service Tokens **Read**
+   - 権限が次の6つになっていることを確かめます（足りなければ追加）：Workers Scripts **Edit**、D1 **Edit**、Account Settings **Read**、Access: Apps and Policies **Edit**、Access: Service Tokens **Read**、Access: Organizations, Identity Providers, and Groups **Read**（リンクに入っていないので手で追加。ログイン方法を「Cloudflare」だけにし、チームのドメインを読むのに使う。ないとログイン方法を絞らず、警告を出します）
    - Account Resources は**自分のアカウントだけ**にします。有効期限は任意です（期限付きにしたら、切れる前に作り直して Secret を更新）。
    - 作成すると表示されるトークンを控えます（一度しか表示されません）。
 4. **同期用のサービストークン:** Zero Trust → Access controls → Service credentials → Service Tokens で、サービストークンを1つ作ります（名前は例えば `yt-playlist-sync`、期間は **Non-expiring（無期限）** を選べます）。表示される Client ID と Client Secret を控えます（Secret は作ったときにしか表示されません）。
    - 毎日の同期がミックスAPIの決定を読むとき（と、デプロイ後の起動確認）に、Access を通るために使います。
-   - **ポリシーの設定は不要です。** 「deploy-worker」が、このトークン（Client ID で探す）を Access の Service Auth ポリシーに入れ、Worker にも登録します。Access のポリシーは、アカウントに置く「再利用できるポリシー」（`yt-music-playlist-mix: ログイン（…）`・`yt-music-playlist-mix: 同期用のサービストークン`）として作り、アプリに付けます。以前の版がアプリの中に作ったポリシー（ダッシュボードで「レガシー」と表示）は、次のデプロイで置き換えて消します。トークンを作り直したら、Secrets を更新して「deploy-worker」を実行してください。
+   - **ポリシーの設定は不要です。** 「deploy-worker」が、このトークン（Client ID で探す）を Access の Service Auth ポリシーに入れ、Worker にも登録します。Access のポリシーは、アカウントに置く「再利用できるポリシー」（`yt-music-playlist-mix: ログイン（…）`・`yt-music-playlist-mix: 同期用のサービストークン`）として作り、アプリに付けます。以前の版がアプリの中に作ったポリシー（ダッシュボードで「レガシー」と表示）は、次のデプロイで置き換えて消します。ログイン方法（ID プロバイダー）は「Cloudflare」だけを受け入れ、インスタント認証（ログイン方法を選ぶ画面を出さずに Cloudflare のログインへ進む）にします。トークンを作り直したら、Secrets を更新して「deploy-worker」を実行してください。
    - このトークンだけでは同期用 API は使えません（GitHub の OIDC トークンも必要）。画面や「追加」「却下」にも使えません。
 
 ### 4. GitHub に登録

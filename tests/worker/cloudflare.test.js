@@ -56,6 +56,9 @@ test("デプロイ時の Cloudflare の自動設定：Access（ログイン・�
   assert.equal(r.state.apps.length, 1);                                             // 素通しのアプリは消す
   const [main] = r.state.apps;
   assert.deepEqual(main.destinations, [{ type: "worker", worker_id: "w1" }]);        // /api/sync/ も含めて Worker 全体
+  // ログイン方法は「Cloudflare」の ID プロバイダーだけで、インスタント認証
+  assert.deepEqual(main.allowed_idps, ["idp-cf"]);
+  assert.equal(main.auto_redirect_to_identity, true);
   // ポリシーは再利用できるもの（アカウントに置く）を ID で付け、レガシーのものは消す
   assert.match(r.out, /レガシーの）ポリシーを 2 件消しました/);
   assert.deepEqual(main.policies.map((p) => Object.keys(p).sort()), [["id", "precedence"], ["id", "precedence"]]);
@@ -71,6 +74,14 @@ test("デプロイ時の Cloudflare の自動設定：Access（ログイン・�
   assert.equal(r.state.apps.length, 1);
   assert.equal(r.state.policies.length, 2);                                          // ポリシーも作り直さない（上書き）
   assert.equal(r.state.secrets.ALLOWED_EMAILS, undefined);
+  // ID プロバイダーを読めない（トークンの権限が足りない）ときは、絞らずに警告だけ
+  const st2 = JSON.parse(readFileSync(join(dir, "cf.json"), "utf8"));
+  st2.noIdpPermission = true;
+  writeFileSync(join(dir, "cf.json"), JSON.stringify(st2));
+  r = run("finish", dir);
+  assert.match(r.out, /::warning::ID プロバイダーの一覧を読めませんでした/);
+  assert.deepEqual(r.state.apps[0].allowed_idps, []);
+  assert.equal(r.state.apps[0].auto_redirect_to_identity, false);
 });
 
 test("サービストークンが Zero Trust にないときは止める", () => {

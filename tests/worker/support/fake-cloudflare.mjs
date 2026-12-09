@@ -26,6 +26,13 @@ globalThis.fetch = async (url, init = {}) => {
   }
   if (path === "/accounts") return ok([{ id: "acc1" }]);
   if (path === "/accounts/acc1/access/organizations") return ok({ auth_domain: "team.cloudflareaccess.com" });
+  if (path === "/accounts/acc1/access/identity_providers") {
+    if (st.noIdpPermission) {
+      writeFileSync(file, JSON.stringify(st));
+      return new Response(JSON.stringify({ success: false, errors: [{ code: 10000, message: "Authentication error" }] }), { status: 403 });
+    }
+    return ok(st.idps ?? [{ id: "idp-otp", name: "One-time PIN", type: "onetimepin" }, { id: "idp-cf", name: "Cloudflare", type: "cloudflare" }]);
+  }
   if (path === "/accounts/acc1/workers/workers") return ok(st.workers);
   if (path === "/accounts/acc1/workers/subdomain") return ok({ subdomain: "me" });
   if (path === "/accounts/acc1/access/apps" && method === "GET") return ok(st.apps);
