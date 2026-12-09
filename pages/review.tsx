@@ -68,6 +68,48 @@ function SkipDetail({ it, canDecide }: { it: Item; canDecide: boolean }) {
   );
 }
 
+// 管理外の再生リスト：お気に入りの曲の再生リストにするか、管理外のまま確認済みにする
+function PlaylistActions({ it }: { it: Item }) {
+  const [state, setState] = useState({ action: it.action, label: it.label, busy: false, error: '' });
+  const [song, setSong] = useState(it.action === 'song' && it.entry ? it.entry : it.name);
+  const send = async (action: string) => {
+    setState((s) => ({ ...s, busy: true, error: '' }));
+    try {
+      const res = await fetch('/api/review/playlist', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin',
+        body: JSON.stringify({ playlist: it.id, action, song: song.trim() }),
+      });
+      const r = (await res.json().catch(() => ({}))) as { error?: string; record?: { action: string } | null; label?: string };
+      if (!res.ok) throw new Error(r.error || String(res.status));
+      setState({ action: r.record?.action ?? '', label: r.label ?? '', busy: false, error: '' });
+    } catch (e) {
+      setState((s) => ({ ...s, busy: false, error: `送信できませんでした: ${(e as Error).message}` }));
+    }
+  };
+  const decided = !!state.action && state.action !== 'none';
+  return (
+    <div className="mt-2 space-y-2 rounded-lg border p-3">
+      <Input value={song} onChange={(e) => setSong(e.target.value)} maxLength={100} aria-label="曲名" placeholder="曲名（お気に入りの曲にするとき）" disabled={state.busy} />
+      <div className="flex flex-wrap items-center gap-2">
+        <Button size="sm" disabled={state.busy || !song.trim()} onClick={() => send('song')}>
+          <Check />お気に入りの曲にする
+        </Button>
+        <Button size="sm" variant="outline" disabled={state.busy || state.action === 'keep'} onClick={() => send('keep')}>
+          <EyeOff />管理外のまま確認済みにする
+        </Button>
+        {decided && (
+          <Button size="sm" variant="ghost" disabled={state.busy} onClick={() => send('none')}>
+            <Undo2 />取り消し
+          </Button>
+        )}
+      </div>
+      <p className={`text-xs ${state.error ? 'text-destructive' : 'text-muted-foreground'}`}>
+        {state.busy ? '送信中…' : state.error || state.label || '次の同期で config.yaml に反映します（お気に入りの曲にすると、この再生リストに曲名で集めます）。'}
+      </p>
+    </div>
+  );
+}
+
 // チャンネルを監視対象にする（既存の項目に足す・新しい項目を作る）か、監視しないまま確認済みにする
 function ChannelActions({ it, entries }: { it: Item; entries: Entry[] }) {
   const [state, setState] = useState({ action: it.action, label: it.label, busy: false, error: '' });
@@ -176,6 +218,7 @@ export default function Review({ generatedAt, total, sections, entries, canDecid
                         </a>
                       )}
                       {s.kind === 'channel' && canDecide && <ChannelActions it={it} entries={entries} />}
+                      {s.kind === 'playlist' && canDecide && <PlaylistActions it={it} />}
                     </li>
                   ))}
                 </ul>

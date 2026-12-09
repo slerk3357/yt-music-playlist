@@ -1,6 +1,8 @@
 // 画面（pages/ の React コンポーネント）に渡すデータを作る。ページの loader（*.server.ts）から使う。
 // React に依存しない普通の関数なので、node --test でそのまま確かめられる。
-import { ADD_ACTIONS, CHANNEL_TARGET, COMBO_TARGET, PROMOTION_TARGET, SKIP_REVIEW_TARGET, isFixed, stateLabel } from "./decisions.js";
+import {
+  ADD_ACTIONS, CHANNEL_TARGET, COMBO_ORDER_TARGET, COMBO_TARGET, PLAYLIST_TARGET, PROMOTION_TARGET, SKIP_REVIEW_TARGET, isFixed, stateLabel,
+} from "./decisions.js";
 import { MAX_VIDEOS } from "./mix.js";
 
 // 同期が書き出すデータ（data/mix/suggestions.json・review.json・index.json）の形
@@ -145,16 +147,39 @@ export function effectiveCombos(index: MixIndex, decisions: Decisions | null): C
   const known = new Set((index.playlists || []).map((p) => p.id));
   const out = new Map<string, Combo>();
   for (const c of index.combos || []) out.set(c.name, { name: c.name, playlists: c.playlists.filter((id) => known.has(id)), pending: false });
-  const recs = [...(decisions?.values() || [])].filter((r) => r.target === COMBO_TARGET && !r.applied_at)
+  const recs = [...(decisions?.values() || [])]
+    .filter((r) => (r.target === COMBO_TARGET || r.target === COMBO_ORDER_TARGET) && !r.applied_at)
     .sort((a, b) => String(a.decided_at).localeCompare(String(b.decided_at)));
+  let combos = [...out.values()];
   for (const r of recs) {
-    if (r.action === "delete") out.delete(r.video);
-    else if (r.action === "save") {
+    if (r.target === COMBO_ORDER_TARGET) {
+      let names: string[] = [];
+      try {
+        names = JSON.parse(String(r.dest || "[]")).map(String);
+      } catch {
+        names = [];
+      }
+      const rank = new Map(names.map((n, k) => [n, k]));
+      combos = combos.map((c, k) => ({ c, k }))
+        .sort((a, b) => (rank.get(a.c.name) ?? names.length + a.k) - (rank.get(b.c.name) ?? names.length + b.k))
+        .map((x) => x.c);
+      continue;
+    }
+    const at = combos.findIndex((c) => c.name === r.video);
+    if (r.action === "delete") {
+      if (at >= 0) combos.splice(at, 1);
+    } else if (r.action === "rename") {
+      const to = String(r.dest_name || "");
+      if (at >= 0 && to && !combos.some((c) => c.name === to)) combos[at] = { ...combos[at], name: to, pending: true };
+    } else if (r.action === "save") {
       const ids = String(r.dest || "").split(",").filter((id) => known.has(id));
-      if (ids.length) out.set(r.video, { name: r.video, playlists: ids, pending: true });
+      if (!ids.length) continue;
+      const c = { name: r.video, playlists: ids, pending: true };
+      if (at >= 0) combos[at] = c;
+      else combos.push(c);
     }
   }
-  return [...out.values()].filter((c) => c.playlists.length);
+  return combos.filter((c) => c.playlists.length);
 }
 
 export async function readDecisions(c: any): Promise<Decisions | null> {
@@ -328,8 +353,8 @@ export const REVIEW_KINDS = {
   playlist: {
     title: "再生リスト（ignore_playlists）",
     about: "YouTube にあったものの、config.yaml のどこにも書かれていなかった再生リストです。自動で ignore_playlists（管理外）に入れてあります。",
-    todo: "管理したいなら、config.yaml の正しい場所（3分類の playlist・specials・songs など）に移します。"
-      + "管理外のままでよければ、ignore_playlists のその行の「# 要確認…」のコメントを消します。",
+    todo: "管理外のままでよければ「管理外のまま確認済みにする」、曲名の再生リストなら「お気に入りの曲にする」を選びます（次の同期で config.yaml に反映）。"
+      + "3分類の項目の再生リストや特別再生リストにしたいときは、config.yaml の正しい場所へ手で移します。",
     link: (id: string) => `https://www.youtube.com/playlist?list=${encodeURIComponent(id)}`,
   },
   missing: {
@@ -372,7 +397,8 @@ export function reviewView(review: Review, decisions: Decisions | null = null) {
         // 理由になった曲（config.yaml のコメントにあるリンク）
         videoUrl: it.video ? `https://youtu.be/${encodeURIComponent(it.video)}` : null,
         ...(() => {
-          const target = kind === "channel" ? CHANNEL_TARGET : kind === "skip" ? SKIP_REVIEW_TARGET : null;
+          const target = kind === "channel" ? CHANNEL_TARGET : kind === "skip" ? SKIP_REVIEW_TARGET
+            : kind === "playlist" ? PLAYLIST_TARGET : null;
           const rec = target && decisions ? decisions.get(`${target}:${it.id}`) : null;
           return { action: rec?.action || "", tier: String(rec?.dest || ""), entry: String(rec?.dest_name || ""), label: stateLabel(rec) };
         })(),

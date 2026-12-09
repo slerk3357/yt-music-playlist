@@ -364,13 +364,14 @@ if __name__ == "__main__":
     main()
 
 
-def _ignore_index(cfg: Config, channel_id: str) -> tuple[CommentedSeq, int]:
-    seq = cfg.doc.get("ignore_channels")
+def _ignore_index(cfg: Config, channel_id: str, section: str = "ignore_channels") -> tuple[CommentedSeq, int]:
+    seq = cfg.doc.get(section)
     if isinstance(seq, CommentedSeq):
         for i, item in enumerate(seq):
             if isinstance(item, dict) and str(item.get("id") or "") == channel_id:
                 return seq, i
-    raise ValueError("ignore_channels にこのチャンネルがありません（すでに移したか、消した可能性があります）")
+    what = "チャンネル" if section == "ignore_channels" else "再生リスト"
+    raise ValueError(f"{section} にこの{what}がありません（すでに移したか、消した可能性があります）")
 
 
 def _review_comment(seq: CommentedSeq, i: int) -> tuple[object, str, str, str]:
@@ -381,9 +382,11 @@ def _review_comment(seq: CommentedSeq, i: int) -> tuple[object, str, str, str]:
     return tok, first, sep, rest
 
 
-def confirm_ignored_channel(cfg: Config, channel_id: str, *, dry_run: bool = False) -> None:
-    """ignore_channels のチャンネルの「# 要確認」を消す（監視しないまま確認済みにする）。2行目以降のコメントは残す。"""
-    seq, i = _ignore_index(cfg, channel_id)
+def confirm_ignored_channel(cfg: Config, channel_id: str, *, dry_run: bool = False,
+                            section: str = "ignore_channels") -> None:
+    """ignore_channels のチャンネル（section が ignore_playlists なら再生リスト）の「# 要確認」を消す
+    （管理外のまま確認済みにする）。2行目以降のコメントは残す。"""
+    seq, i = _ignore_index(cfg, channel_id, section)
     if dry_run:
         return
     tok, first, sep, rest = _review_comment(seq, i)
@@ -454,6 +457,71 @@ def _find_entry_node(cfg: Config, key: str, name: str):
         if str(e.get("name") or "") == name:
             return e
     raise ValueError(f"{key} に「{name}」がありません")
+
+
+def playlist_to_song(cfg: Config, playlist_id: str, song_name: str, *, dry_run: bool = False) -> str:
+    """ignore_playlists の再生リストを、お気に入りの曲（songs）の再生リストにする（{name, playlist: {id, name}} を足す）。"""
+    song_name = str(song_name or "").strip()
+    if not song_name:
+        raise ValueError("曲名がありません")
+    if any(str(s.get("name")) == song_name for s in cfg.songs()):
+        raise ValueError(f"songs に同じ名前の曲「{song_name}」があります")
+    seq, i = _ignore_index(cfg, playlist_id, "ignore_playlists")
+    pl_name = str(seq[i].get("name") or song_name)
+    if dry_run:
+        return f"お気に入りの曲「{song_name}」"
+    tok, first, sep, rest = _review_comment(seq, i)
+    del seq[i]
+    if rest and i > 0:
+        seq.ca.items[i - 1] = [tok, None, None, None]
+        tok.value = "\n" + rest
+    elif tok is not None:
+        seq.ca.items.pop(i, None)
+    songs = cfg.doc.get("songs")
+    if not isinstance(songs, CommentedSeq):
+        songs = CommentedSeq(list(songs or []))
+        cfg.doc["songs"] = songs
+    node = CommentedMap()
+    node["name"] = dq(song_name)
+    pl = CommentedMap([("id", dq(playlist_id)), ("name", dq(pl_name))])
+    pl.fa.set_flow_style()
+    node["playlist"] = pl
+    songs.append(node)
+    _mark_dirty(cfg)
+    return f"お気に入りの曲「{song_name}」"
+
+
+def rename_playlist_mix(cfg: Config, old: str, new: str, dry_run: bool = False) -> str:
+    """再生リストの組み合わせの名前を変える。"renamed" / "missing" / "duplicate"。"""
+    seq = cfg.doc.get("playlist_mixes") or []
+    names = [str(m.get("name")) for m in seq if isinstance(m, dict)]
+    if old not in names:
+        return "missing"
+    if new in names and new != old:
+        return "duplicate"
+    if not dry_run:
+        for m in seq:
+            if isinstance(m, dict) and str(m.get("name")) == old:
+                m["name"] = dq(new)
+        _mark_dirty(cfg)
+    return "renamed"
+
+
+def order_playlist_mixes(cfg: Config, names: list[str], dry_run: bool = False) -> str:
+    """再生リストの組み合わせを names の順に並べる（names にないものは、元の順で後ろに）。"ordered" / "unchanged"。"""
+    seq = cfg.doc.get("playlist_mixes")
+    if not isinstance(seq, CommentedSeq) or not seq:
+        return "unchanged"
+    rank = {n: k for k, n in enumerate(names)}
+    items = list(seq)
+    new = sorted(items, key=lambda m: (rank.get(str(m.get("name")) if isinstance(m, dict) else None, len(rank)),
+                                      items.index(m)))
+    if [id(m) for m in new] == [id(m) for m in items]:
+        return "unchanged"
+    if not dry_run:
+        seq[:] = new
+        _mark_dirty(cfg)
+    return "ordered"
 
 
 def _mark_dirty(cfg: Config) -> None:

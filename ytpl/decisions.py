@@ -38,6 +38,12 @@ PROMOTION_TARGET = "promotion:review"
 # 再生リストの組み合わせ（「再生リスト」画面の「お気に入り」）。video = 組み合わせの名前、action save / delete、
 # dest = 再生リストの ID をカンマでつないだもの（save のとき）。同期が config.yaml の playlist_mixes に書く
 COMBO_TARGET = "combo:save"
+# 組み合わせの名前の変更は action rename（dest_name = 新しい名前）。並べ替えは target combo:order、video "all"、
+# dest = 名前の並び（JSON の配列）
+COMBO_ORDER_TARGET = "combo:order"
+# 要確認の管理外の再生リスト（ignore_playlists の「# 要確認」）。video = 再生リストID、action keep（管理外のまま確認済み）/
+# song（お気に入りの曲の再生リストにする。dest_name = 曲名）
+PLAYLIST_TARGET = "playlist:review"
 # 要確認の「管理しない曲」（管理している再生リストにも入っていたため記録から外した曲）を確認済みにする。video = 動画ID、action ok
 SKIP_REVIEW_TARGET = "skip:review"
 
@@ -183,10 +189,16 @@ class Decisions:
                 if r.get("target") == PROMOTION_TARGET and r.get("action") == "reject" and not r.get("applied_at")]
 
     def pending_combos(self) -> list[dict]:
-        """まだ反映していない、再生リストの組み合わせの保存・削除（決めた順）。"""
-        return sorted((r for r in self.records.values()
-                       if r.get("target") == COMBO_TARGET and r.get("action") in ("save", "delete") and not r.get("applied_at")),
+        """まだ反映していない、再生リストの組み合わせの保存・削除・名前の変更・並べ替え（決めた順）。"""
+        return sorted((r for r in self.records.values() if not r.get("applied_at") and (
+                       (r.get("target") == COMBO_TARGET and r.get("action") in ("save", "delete", "rename"))
+                       or (r.get("target") == COMBO_ORDER_TARGET and r.get("action") == "order"))),
                       key=lambda r: r.get("decided_at") or "")
+
+    def pending_playlist_reviews(self) -> list[dict]:
+        """まだ反映していない、要確認の管理外の再生リストへの指示。"""
+        return [r for r in self.records.values() if r.get("target") == PLAYLIST_TARGET
+                and r.get("action") in ("keep", "song") and not r.get("applied_at")]
 
     def pending_promotion_approvals(self) -> list[dict]:
         """まだ反映していない、昇格の承認（記録するだけ。config.yaml は変えない）。"""

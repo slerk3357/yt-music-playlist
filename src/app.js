@@ -310,6 +310,23 @@ export async function reviewChannelRoute(c) {
   return json({ record: r.record, label: stateLabel(r.record) });
 }
 
+/** POST /api/review/playlist 要確認の管理外の再生リスト：{playlist, action: keep|song|none, song}（次の同期で config.yaml へ） */
+export async function reviewPlaylistRoute(c) {
+  const log = c.get("decisions");
+  if (!log) return json({ error: "決定の保存先（D1）が使えません" }, 503);
+  if (c.req.header("Origin") !== new URL(c.req.url).origin) return json({ error: "送信元が違います" }, 403);
+  if (!String(c.req.header("Content-Type") || "").startsWith("application/json")) {
+    return json({ error: "JSON で送ってください" }, 415);
+  }
+  const body = (await c.req.json().catch(() => null)) || {};
+  const { review } = c.get("data");
+  const item = (review.items || []).find((it) => it.kind === "playlist" && it.id === body.playlist);
+  if (!item) return json({ error: "この再生リストは今の要確認の一覧にありません（ページを読み込み直してください）" }, 404);
+  const r = await log.decidePlaylist(item.id, body.action, { name: item.name || null, song: body.song, by: c.get("email") || null });
+  if (!r.ok) return json({ error: r.error, record: r.record ?? null }, r.status);
+  return json({ record: r.record, label: stateLabel(r.record) });
+}
+
 /** GET /api/combos 再生リストの組み合わせ（保存してまだ同期していないものも含む）[{name, playlists: [ID], pending}] */
 export async function combosRoute(c) {
   return json({ combos: effectiveCombos(c.get("data").index, await readDecisions(c)) });
@@ -324,13 +341,38 @@ export async function comboRoute(c) {
     return json({ error: "JSON で送ってください" }, 415);
   }
   const body = (await c.req.json().catch(() => null)) || {};
+  if (body.action === "order") {
+    const now = effectiveCombos(c.get("data").index, await readDecisions(c)).map((x) => x.name);
+    const names = Array.isArray(body.names) ? body.names.map(String) : [];
+    if (names.length !== now.length || names.some((n) => !now.includes(n))) {
+      return json({ error: "組み合わせの一覧が変わりました（ページを読み込み直してください）" }, 409);
+    }
+    const r = await log.decideComboOrder(names, { by: c.get("email") || null });
+    if (!r.ok) return json({ error: r.error }, r.status);
+    return json({ record: r.record, label: stateLabel(r.record) });
+  }
   const name = typeof body.name === "string" ? body.name.trim() : "";
+  if (body.action === "rename") {
+    const now = effectiveCombos(c.get("data").index, await readDecisions(c));
+    const cur = now.find((x) => x.name === name);
+    const to = String(body.to || "").trim();
+    if (!cur) return json({ error: "この組み合わせはありません（ページを読み込み直してください）" }, 404);
+    if (now.some((x) => x.name === to)) return json({ error: "同じ名前の組み合わせがあります" }, 409);
+    // config.yaml にまだない（保存してまだ同期していない）組み合わせは、新しい名前で保存し直して古い名前を消す
+    // （同じ名前の記録は1つだけなので、名前の変更の記録で上書きすると、保存が消えてしまうため）
+    if (!(c.get("data").index.combos || []).some((x) => x.name === name)) {
+      const saved = await log.decideCombo(to, "save", cur.playlists, { by: c.get("email") || null });
+      if (!saved.ok) return json({ error: saved.error }, saved.status);
+      await log.decideCombo(name, "delete", [], { by: c.get("email") || null });
+      return json({ record: saved.record, label: stateLabel(saved.record) });
+    }
+  }
   const known = new Set((c.get("data").index.playlists || []).map((p) => p.id));
   const ids = Array.isArray(body.playlists) ? [...new Set(body.playlists.map(String))] : [];
   if (body.action === "save" && ids.some((id) => !known.has(id))) {
     return json({ error: "管理していない再生リストが含まれています（ページを読み込み直してください）" }, 400);
   }
-  const r = await log.decideCombo(name, body.action, ids, { by: c.get("email") || null });
+  const r = await log.decideCombo(name, body.action, ids, { by: c.get("email") || null, to: body.to });
   if (!r.ok) return json({ error: r.error }, r.status);
   return json({ record: r.record, label: stateLabel(r.record) });
 }

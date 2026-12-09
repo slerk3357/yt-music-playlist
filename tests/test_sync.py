@@ -1448,3 +1448,48 @@ def test_playlist_mixes_from_worker(tmp_path):
     run(yt=yt, now=day(1, 13), remote=remote, **kw(tmp_path))
     assert remote.acks[-1][0]["result"] == "deleted"
     assert not Config(tmp_path / "config.yaml").raw.get("playlist_mixes")
+
+
+def test_playlist_review_from_worker(tmp_path):
+    """要確認の管理外の再生リスト：管理外のまま確認済みにする（keep）・お気に入りの曲の再生リストにする（song）。"""
+    yt = setup(tmp_path)
+    run(yt=yt, now=day(1, 10), remote=None, **kw(tmp_path))
+    yt.pl["PLx"] = {"title": "作業用", "items": ["a1"]}
+    yt.pl["PLy"] = {"title": "夜の曲まとめ", "items": ["b1"]}
+    run(yt=yt, now=day(1, 11), remote=None, **kw(tmp_path))
+    text = (tmp_path / "config.yaml").read_text(encoding="utf-8")
+    assert '{id: "PLx", name: "作業用"} # 要確認' in text and '{id: "PLy", name: "夜の曲まとめ"} # 要確認' in text
+    remote = FakeRemote([D_("playlist:review", "PLx", "keep", title="作業用"),
+                         D_("playlist:review", "PLy", "song", dest_name="新しい曲", title="夜の曲まとめ")])
+    out = run(yt=yt, now=day(1, 12), remote=remote, **kw(tmp_path))
+    assert "要確認の再生リストを確認済みにした（管理外のまま）" in out and "要確認の再生リストを管理対象にした" in out
+    assert {r["video"]: r["result"] for r in remote.acks[-1]} == {"PLx": "applied", "PLy": "applied"}
+    text = (tmp_path / "config.yaml").read_text(encoding="utf-8")
+    assert '{id: "PLx", name: "作業用"}\n' in text and "PLx\", name: \"作業用\"} # 要確認" not in text
+    cfg = Config(tmp_path / "config.yaml")
+    assert "PLy" not in {p["id"] for p in cfg.list("ignore_playlists")}
+    song = [s for s in cfg.songs() if s["name"] == "新しい曲"]
+    assert song and song[0]["playlist"] == {"id": "PLy", "name": "夜の曲まとめ"}
+    assert not rules.validate(cfg)
+    # 同じ名前の曲がもうあれば反映しない
+    yt.pl["PLz"] = {"title": "z", "items": []}
+    run(yt=yt, now=day(1, 13), remote=None, **kw(tmp_path))
+    remote = FakeRemote([D_("playlist:review", "PLz", "song", dest_name="新しい曲")])
+    run(yt=yt, now=day(1, 14), remote=remote, **kw(tmp_path))
+    assert remote.acks[-1][0]["result"] == "invalid"
+
+
+def test_playlist_mix_rename_and_order(tmp_path):
+    import json
+    yt = setup(tmp_path)
+    run(yt=yt, now=day(1, 10), remote=None, **kw(tmp_path))
+    remote = FakeRemote([{**D_("combo:save", "A", "save", at="2026-01-11T00:00:01Z"), "dest": "PLmisc"},
+                         {**D_("combo:save", "B", "save", at="2026-01-11T00:00:02Z"), "dest": "PLbob"}])
+    run(yt=yt, now=day(1, 11), remote=remote, **kw(tmp_path))
+    remote = FakeRemote([{**D_("combo:save", "A", "rename", at="2026-01-12T00:00:01Z"), "dest_name": "朝"},
+                         {**D_("combo:order", "all", "order", at="2026-01-12T00:00:02Z"), "dest": json.dumps(["B", "朝"])}])
+    text = run(yt=yt, now=day(1, 12), remote=remote, **kw(tmp_path))
+    assert "名前の変更: A → 朝" in text and "並べ替え: B、朝" in text
+    assert [m["name"] for m in Config(tmp_path / "config.yaml").raw["playlist_mixes"]] == ["B", "朝"]
+    idx = json.loads((tmp_path / "data/mix/index.json").read_text(encoding="utf-8"))
+    assert [c["name"] for c in idx["combos"]] == ["B", "朝"]

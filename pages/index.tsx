@@ -1,6 +1,6 @@
 // メニュー：ミックスを開くリンクと、管理画面への入り口
 import { Link } from '@void/react';
-import { ArrowUpCircle, Layers, ClipboardCheck, Eraser, FileText, Hand, ListChecks, ListMusic, ListPlus, MonitorPlay, Shuffle, Star } from 'lucide-react';
+import { ArrowUpCircle, Layers, Pencil, ClipboardCheck, Eraser, FileText, Hand, ListChecks, ListMusic, ListPlus, MonitorPlay, Shuffle, Star } from 'lucide-react';
 import { AppLink } from '../src/components/app-link';
 import type { ReactNode } from 'react';
 import { Alert, AlertDescription, AlertTitle } from '../src/components/ui/alert';
@@ -8,6 +8,8 @@ import { Badge } from '../src/components/ui/badge';
 import { Button } from '../src/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../src/components/ui/card';
 import { PageHeader, asOf } from '../src/components/page-header';
+import { useState } from 'react';
+import { CombosEditor } from '../src/components/combos';
 import { SkipNotice } from '../src/components/skip-notice';
 import type { Props } from './index.server';
 
@@ -50,6 +52,7 @@ function ManageLink({ href, icon, label, count, unit }: { href: string; icon: Re
 }
 
 export default function Menu({ generatedAt, playlists, videos, tops, combos, counts, skip }: Props) {
+  const [editingCombos, setEditingCombos] = useState(false);
   return (
     <>
       <PageHeader title="オリジナルミックス">
@@ -102,9 +105,18 @@ export default function Menu({ generatedAt, playlists, videos, tops, combos, cou
       </section>
 
       <section className="mt-8">
-        <h2 className="text-muted-foreground mb-2 text-sm font-semibold">お気に入りの再生リストの組み合わせ</h2>
+        <div className="mb-2 flex items-center gap-2">
+          <h2 className="text-muted-foreground flex-1 text-sm font-semibold">お気に入りの再生リストの組み合わせ</h2>
+          {combos.length > 0 && !editingCombos && (
+            <Button size="sm" variant="ghost" className="h-7" onClick={() => setEditingCombos(true)}>
+              <Pencil />並べ替え・名前の変更
+            </Button>
+          )}
+        </div>
         <div className="space-y-2">
-          {combos.length ? (
+          {editingCombos ? (
+            <CombosEditor combos={combos} onDone={() => window.location.reload()} />
+          ) : combos.length ? (
             combos.map((g) => (
               <MixLink
                 key={g.href}

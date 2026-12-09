@@ -196,7 +196,7 @@ test("ルートのファイル構成（Void の routes/）", () => {
   const paths = ROUTE_TABLE.map((r) => `${Object.keys(r.module).filter((k) => k === k.toUpperCase()).join(",")} ${r.path}`).sort();
   assert.deepEqual(paths, [
     "GET /cleanup/:n", "GET /hand/:n", "GET /make", "GET /playlists", "GET /random", "GET /suggestions/:n", "GET /top/:name", "GET /combo/:name", "GET /api/catalog",
-    "GET /api/combos", "GET /api/sync/decisions", "POST /api/combo", "POST /api/decide", "POST /api/promotion", "POST /api/review/channel", "POST /api/review/skip", "POST /api/sync/ack",
+    "GET /api/combos", "GET /api/sync/decisions", "POST /api/combo", "POST /api/decide", "POST /api/promotion", "POST /api/review/channel", "POST /api/review/playlist", "POST /api/review/skip", "POST /api/sync/ack",
   ].sort());
   // 画面は pages/（React）
   assert.deepEqual(PAGE_TABLE.map((p) => p.path).sort(), ["/", "/builder", "/cleanup", "/hand", "/ignored", "/promotions", "/reports", "/reports/:id", "/review", "/suggestions"]);
@@ -949,4 +949,59 @@ test("再生リストの組み合わせ：保存するとすぐトップと /com
   const after = await (await w.fetch(new Request("https://mix.example/api/combos"), env, CTX)).json();
   assert.deepEqual(after.combos.map((c) => c.name), ["作業用"]);
   assert.ok(calls);
+});
+
+
+test("再生リストの組み合わせ：名前の変更と並べ替え（トップで。同期前もすぐ反映）", async () => {
+  setupWorld();
+  const env = { ...ENV, DECISIONS: fakeNamespace() };
+  const ids = INDEX_DATA.playlists.map((p) => p.id);
+  const index = { ...INDEX_DATA, combos: [{ name: "A", playlists: [ids[0]] }, { name: "B", playlists: [ids[1]] }, { name: "C", playlists: [ids[0], ids[1]] }] };
+  const w = createHandler(index, SUG2);
+  const names = async () => (await (await w.fetch(new Request("https://mix.example/api/combos"), env, CTX)).json()).combos.map((c) => c.name);
+  let res = await w.fetch(post("/api/combo", { action: "rename", name: "A", to: "朝" }), env, CTX);
+  assert.equal(res.status, 200);
+  assert.match((await res.json()).label, /「朝」に名前を変更/);
+  assert.equal((await w.fetch(post("/api/combo", { action: "rename", name: "B", to: "C" }), env, CTX)).status, 409);   // 同じ名前
+  assert.equal((await w.fetch(post("/api/combo", { action: "rename", name: "X", to: "Y" }), env, CTX)).status, 404);
+  assert.deepEqual(await names(), ["朝", "B", "C"]);
+  res = await w.fetch(post("/api/combo", { action: "order", names: ["C", "朝", "B"] }), env, CTX);
+  assert.equal(res.status, 200);
+  assert.deepEqual(await names(), ["C", "朝", "B"]);
+  assert.equal((await w.fetch(post("/api/combo", { action: "order", names: ["C", "朝"] }), env, CTX)).status, 409);   // 一覧と合わない
+  // 名前を変えた組み合わせも /combo から開ける
+  const j = await (await w.fetch(new Request(`https://mix.example/combo/${encodeURIComponent("朝")}?format=json`), env, CTX)).json();
+  assert.ok(j.videos.length > 0);
+  // 保存してまだ同期していない組み合わせの名前を変えても、消えない
+  await w.fetch(post("/api/combo", { action: "save", name: "新", playlists: [ids[0]] }), env, CTX);
+  res = await w.fetch(post("/api/combo", { action: "rename", name: "新", to: "新2" }), env, CTX);
+  assert.equal(res.status, 200);
+  assert.ok((await names()).includes("新2"));
+  assert.ok(!(await names()).includes("新"));
+  // 同期が読む記録
+  const log = env.DECISIONS.get();
+  assert.equal((await log.get("combo:save", "A")).dest_name, "朝");
+  assert.deepEqual(JSON.parse((await log.get("combo:order", "all")).dest), ["C", "朝", "B"]);
+});
+
+test("要確認の管理外の再生リスト：管理外のまま確認済み・お気に入りの曲にする", async () => {
+  setupWorld();
+  const env = { ...ENV, DECISIONS: fakeNamespace() };
+  const review = { version: 1, generated_at: null, items: [{ kind: "playlist", id: "PLreviewaaaa", name: "作業用" }] };
+  const w = createHandler(INDEX_DATA, SUG2, review);
+  const send = (body) => w.fetch(post("/api/review/playlist", body), env, CTX);
+  assert.equal((await send({ playlist: "PLnothere000", action: "keep" })).status, 404);
+  assert.equal((await send({ playlist: "PLreviewaaaa", action: "song", song: " " })).status, 400);
+  let res = await send({ playlist: "PLreviewaaaa", action: "song", song: "夜の曲" });
+  assert.equal(res.status, 200);
+  assert.match((await res.json()).label, /お気に入りの曲「夜の曲」にする/);
+  const v = await props(w, "/review", env);
+  const it = v.sections.find((s) => s.kind === "playlist").items[0];
+  assert.deepEqual([it.action, it.entry], ["song", "夜の曲"]);
+  res = await send({ playlist: "PLreviewaaaa", action: "keep" });
+  assert.match((await res.json()).label, /管理外のまま確認済みにする/);
+  const log = env.DECISIONS.get();
+  const rec = await log.get("playlist:review", "PLreviewaaaa");
+  await log.ack([{ target: "playlist:review", video: "PLreviewaaaa", decided_at: rec.decided_at, result: "applied" }]);
+  assert.equal((await send({ playlist: "PLreviewaaaa", action: "none" })).status, 409);
 });

@@ -163,6 +163,29 @@ def archive_old_reports(rdir: Path) -> None:
         old.rename(dest)
 
 
+def apply_playlist_instructions(cfg: Config, decisions: Decisions, rep: Report, now: datetime, dry_run: bool) -> None:
+    """要確認の管理外の再生リスト（ignore_playlists）への指示を反映する。
+    keep：管理外のまま「# 要確認」のコメントを消す（確認済み）
+    song：お気に入りの曲（songs）の再生リストにする（dest_name は曲名）"""
+    from .pull_config import confirm_ignored_channel, playlist_to_song
+    at = now.isoformat(timespec="seconds")
+    for rec in decisions.pending_playlist_reviews():
+        pid, name = rec["video"], rec.get("title") or rec["video"]
+        try:
+            if rec["action"] == "song":
+                where = playlist_to_song(cfg, pid, rec.get("dest_name") or "", dry_run=dry_run)
+                rep.add("要確認の再生リストを管理対象にした" + ("（予定）" if dry_run else ""), f"{name}（{pid}）→ {where}")
+            else:
+                confirm_ignored_channel(cfg, pid, dry_run=dry_run, section="ignore_playlists")
+                rep.add("要確認の再生リストを確認済みにした（管理外のまま）" + ("（予定）" if dry_run else ""), f"{name}（{pid}）")
+            if not dry_run:
+                decisions.mark(rec, "applied", at)
+        except ValueError as e:
+            if not dry_run:
+                decisions.mark(rec, "invalid", at, str(e))
+            rep.add("要確認の再生リストへの指示を反映できなかった", f"{name}（{pid}）: {e}")
+
+
 def apply_channel_instructions(cfg: Config, decisions: Decisions, rep: Report, now: datetime, dry_run: bool) -> None:
     """要確認のチャンネルへの指示を反映する。
     watch：ignore_channels から3分類の項目に移す（dest は分類、dest_name は項目の名前。同じ名前の項目があればそこに足す）
@@ -646,6 +669,7 @@ def run(config_path="config.yaml", data_dir="data", report_dir="reports",
     # 1d. 要確認のチャンネルへの指示（ミックスAPIの「要確認」画面で選んだもの）を config.yaml に反映する
     #     監視対象にしたチャンネルは、このあとの読み取りから監視する
     apply_channel_instructions(cfg, decisions, rep, now, dry_run)
+    apply_playlist_instructions(cfg, decisions, rep, now, dry_run)
     roles = rules.channel_roles(cfg)
 
     # 1e. 「管理しない」にした曲（Worker の「追加の提案」「手動で追加」の画面で選んだもの）を記録する
@@ -677,8 +701,23 @@ def run(config_path="config.yaml", data_dir="data", report_dir="reports",
     # 1g. 再生リストの組み合わせ（ミックスAPIの「再生リスト」画面の「お気に入り」）を config.yaml の playlist_mixes に書く
     from .pull_config import save_playlist_mix
     names_by_id = {p.id: p.name for p in rules.declared_playlists(cfg) if p.id}
+    from .pull_config import order_playlist_mixes, rename_playlist_mix
     for rec in decisions.pending_combos():
-        if rec["action"] == "delete":
+        if rec["action"] == "order":
+            try:
+                names = [str(n) for n in json.loads(rec.get("dest") or "[]")]
+            except ValueError:
+                names = []
+            result = order_playlist_mixes(cfg, names, dry_run)
+            if result == "ordered":
+                rep.add("再生リストの組み合わせ", "並べ替え: " + "、".join(names))
+        elif rec["action"] == "rename":
+            new = str(rec.get("dest_name") or "").strip()
+            result = rename_playlist_mix(cfg, rec["video"], new, dry_run) if new else "invalid"
+            rep.add("再生リストの組み合わせ", f"名前の変更: {rec['video']} → {new}"
+                    + ({"missing": "（見つかりません）", "duplicate": "（同じ名前があります）", "invalid": "（名前がありません）"}
+                       .get(result, "")))
+        elif rec["action"] == "delete":
             result = save_playlist_mix(cfg, rec["video"], None, dry_run)
             rep.add("再生リストの組み合わせ", f"削除: {rec['video']}" + ("（見つかりません）" if result == "missing" else ""))
         else:

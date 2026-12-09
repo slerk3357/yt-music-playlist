@@ -51,6 +51,12 @@ export const PROMOTION_TARGET = "promotion:review";
 // dest = 再生リストの ID をカンマでつないだもの。同期が config.yaml の playlist_mixes に書く
 export const COMBO_TARGET = "combo:save";
 export const COMBO_NAME_MAX = 60;
+// 組み合わせの並べ替え（video は "all"、dest は名前の並び＝JSON の配列）
+export const COMBO_ORDER_TARGET = "combo:order";
+// 要確認の管理外の再生リスト（ignore_playlists）。video = 再生リストID、action keep（管理外のまま確認済み）/
+// song（お気に入りの曲の再生リストにする。dest_name = 曲名）/ none
+export const PLAYLIST_TARGET = "playlist:review";
+export const PLAYLIST_ACTIONS = ["keep", "song", "none"];
 export const TIERS = ["top_favorites", "favorites", "occasional"];
 const CHANNEL_RE = /^UC[0-9A-Za-z_-]{22}$/;
 
@@ -58,6 +64,8 @@ export function validIds(target, video) {
   if (target === CHANNEL_TARGET) return CHANNEL_RE.test(String(video || ""));
   if (target === SKIP_REVIEW_TARGET) return /^[0-9A-Za-z_-]{11}$/.test(String(video || ""));
   if (target === PROMOTION_TARGET) return typeof video === "string" && video.trim() !== "" && video.length <= 200;
+  if (target === COMBO_ORDER_TARGET) return video === "all";
+  if (target === PLAYLIST_TARGET) return /^[0-9A-Za-z_-]{10,64}$/.test(String(video || ""));
   if (target === COMBO_TARGET) return typeof video === "string" && video.trim() === video && video !== "" && video.length <= COMBO_NAME_MAX;
   return ID_RE.test(String(target || "")) && /^[0-9A-Za-z_-]{11}$/.test(String(video || ""));
 }
@@ -135,14 +143,57 @@ export class DecisionLog {
     return { ok: true, record: rec };
   }
 
-  /** 再生リストの組み合わせを保存する（save。ids は再生リストの ID）・消す（delete）。info は {by}。 */
+  /** 要確認の管理外の再生リスト：管理外のまま確認済み（keep）・お気に入りの曲にする（song。info.song は曲名）・取り消す（none）。 */
+  async decidePlaylist(playlist, action, info = {}) {
+    if (!validIds(PLAYLIST_TARGET, playlist)) return { ok: false, status: 400, error: "再生リストIDが正しくありません" };
+    if (!PLAYLIST_ACTIONS.includes(action)) return { ok: false, status: 400, error: "action は keep / song / none のどれかです" };
+    const song = String(info.song ?? "").trim();
+    if (action === "song" && !(song && song.length <= 100 && !/[\n\r"]/.test(song))) {
+      return { ok: false, status: 400, error: "曲名（100文字まで、改行と \" なし）を入れてください" };
+    }
+    const prev = await this.get(PLAYLIST_TARGET, playlist);
+    if (prev?.applied_at && prev.result === "applied") {
+      return { ok: false, status: 409, error: "すでに config.yaml に反映済みです", record: prev };
+    }
+    if (!prev && action === "none") return { ok: true, record: null };
+    const rec = {
+      target: PLAYLIST_TARGET, video: playlist, target_name: "要確認の再生リスト",
+      title: info.name ?? prev?.title ?? null, channel: null, action, dest: null, dest_name: action === "song" ? song : null,
+      decided_at: this.now(), by: info.by ?? null,
+    };
+    await this.repo.put(rec);
+    return { ok: true, record: rec };
+  }
+
+  /** 再生リストの組み合わせの並べ替え（names は名前の並び）。 */
+  async decideComboOrder(names, info = {}) {
+    if (!Array.isArray(names) || !names.length || names.some((n) => !validIds(COMBO_TARGET, n))) {
+      return { ok: false, status: 400, error: "並びが正しくありません" };
+    }
+    const rec = {
+      target: COMBO_ORDER_TARGET, video: "all", target_name: "再生リストの組み合わせの並び", title: null, channel: null,
+      action: "order", dest: JSON.stringify(names), dest_name: null, decided_at: this.now(), by: info.by ?? null,
+    };
+    await this.repo.put(rec);
+    return { ok: true, record: rec };
+  }
+
+  /**
+   * 再生リストの組み合わせを保存する（save。ids は再生リストの ID）・消す（delete）・名前を変える（rename。info.to は新しい名前）。
+   * info は {by, to}。
+   */
   async decideCombo(name, action, ids = [], info = {}) {
     if (!validIds(COMBO_TARGET, name)) return { ok: false, status: 400, error: `名前は1〜${COMBO_NAME_MAX}文字で、前後に空白を入れないでください` };
-    if (!["save", "delete"].includes(action)) return { ok: false, status: 400, error: "action は save / delete のどちらかです" };
+    if (!["save", "delete", "rename"].includes(action)) return { ok: false, status: 400, error: "action は save / delete / rename のどれかです" };
     if (action === "save" && !ids.length) return { ok: false, status: 400, error: "再生リストを選んでください" };
+    const to = typeof info.to === "string" ? info.to.trim() : "";
+    if (action === "rename" && (!validIds(COMBO_TARGET, to) || to === name)) {
+      return { ok: false, status: 400, error: `新しい名前は1〜${COMBO_NAME_MAX}文字で、今の名前と違うものにしてください` };
+    }
     const rec = {
       target: COMBO_TARGET, video: name, target_name: "再生リストの組み合わせ", title: name, channel: null, action,
-      dest: action === "save" ? ids.join(",") : null, dest_name: null, decided_at: this.now(), by: info.by ?? null,
+      dest: action === "save" ? ids.join(",") : null, dest_name: action === "rename" ? to : null,
+      decided_at: this.now(), by: info.by ?? null,
     };
     await this.repo.put(rec);
     return { ok: true, record: rec };
@@ -209,7 +260,15 @@ const TIER_LABEL = { top_favorites: "特にお気に入り", favorites: "お気�
 
 export function stateLabel(rec) {
   if (!rec || rec.action === "none") return "";
+  if (rec.target === PLAYLIST_TARGET) {
+    if (rec.action === "none") return "";
+    if (rec.applied_at && rec.result !== "applied") return `反映できませんでした（${rec.error || rec.result}）`;
+    const what = rec.action === "song" ? `お気に入りの曲「${rec.dest_name}」にする` : "管理外のまま確認済みにする";
+    return rec.applied_at ? `${what}（反映済み）` : `${what}（次回の同期で config.yaml に反映）`;
+  }
+  if (rec.target === COMBO_ORDER_TARGET) return rec.applied_at ? "並べ替え済み" : "並べ替え（次回の同期で config.yaml に記録）";
   if (rec.target === COMBO_TARGET) {
+    if (rec.action === "rename") return rec.applied_at ? `「${rec.dest_name}」に名前を変更済み` : `「${rec.dest_name}」に名前を変更（次回の同期で記録）`;
     if (rec.action === "delete") return rec.applied_at ? "削除済み" : "削除（次回の同期で config.yaml から消す）";
     return rec.applied_at ? "保存済み" : "保存（次回の同期で config.yaml に記録）";
   }
