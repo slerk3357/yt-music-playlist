@@ -195,8 +195,8 @@ test("ビルド時の組み込み（embed-data.mjs）：data/mix/ がなけれ�
 test("ルートのファイル構成（Void の routes/）", () => {
   const paths = ROUTE_TABLE.map((r) => `${Object.keys(r.module).filter((k) => k === k.toUpperCase()).join(",")} ${r.path}`).sort();
   assert.deepEqual(paths, [
-    "GET /cleanup/:n", "GET /hand/:n", "GET /make", "GET /playlists", "GET /random", "GET /suggestions/:n", "GET /top/:name", "GET /combo/:name", "GET /api/catalog",
-    "GET /api/combos", "GET /api/sync/decisions", "POST /api/combo", "POST /api/decide", "POST /api/promotion", "POST /api/review/channel", "POST /api/review/playlist", "POST /api/review/skip", "POST /api/sync/ack",
+    "GET /cleanup/:n", "GET /hand/:n", "GET /make", "GET /playlists", "GET /random", "GET /suggestions/:n", "GET /top/:name", "GET /combo/:name", "GET /mixlist/:name", "GET /api/catalog",
+    "GET /api/mixlists", "GET /api/sync/decisions", "POST /api/mixlist", "POST /api/decide", "POST /api/promotion", "POST /api/review/channel", "POST /api/review/playlist", "POST /api/review/skip", "POST /api/sync/ack",
   ].sort());
   // 画面は pages/（React）
   assert.deepEqual(PAGE_TABLE.map((p) => p.path).sort(), ["/", "/builder", "/cleanup", "/hand", "/ignored", "/promotions", "/reports", "/reports/:id", "/review", "/suggestions"]);
@@ -921,67 +921,151 @@ test("記録の名前（開こうとしたもの）", async () => {
 });
 
 
-test("再生リストの組み合わせ：保存するとすぐトップと /combo から開ける。config.yaml の分と、未同期の保存・削除を重ねる", async () => {
-  const calls = setupWorld();
-  const env = { ...ENV, DECISIONS: fakeNamespace() };
-  const index = { ...INDEX_DATA, combos: [{ name: "既存", playlists: [INDEX_DATA.playlists[0].id] }] };
-  const w = createHandler(index, SUG2);
-  const ids = INDEX_DATA.playlists.slice(0, 2).map((p) => p.id);
-  // 保存
-  let res = await w.fetch(post("/api/combo", { action: "save", name: "作業用", playlists: ids }), env, CTX);
-  assert.equal(res.status, 200);
-  assert.match((await res.json()).label, /次回の同期/);
-  assert.equal((await w.fetch(post("/api/combo", { action: "save", name: "x", playlists: ["PLnotmine"] }), env, CTX)).status, 400);
-  assert.equal((await w.fetch(post("/api/combo", { action: "save", name: " ", playlists: ids }), env, CTX)).status, 400);
-  assert.equal((await w.fetch(post("/api/combo", { action: "save", name: "y", playlists: [] }), env, CTX)).status, 400);
-  const list = await (await w.fetch(new Request("https://mix.example/api/combos"), env, CTX)).json();
-  assert.deepEqual(list.combos.map((c) => [c.name, c.playlists.length, c.pending]), [["既存", 1, false], ["作業用", 2, true]]);
-  const top = await props(w, "/", env);
-  assert.deepEqual(top.combos.map((c) => [c.name, c.href, c.pending]), [["既存", "/combo/%E6%97%A2%E5%AD%98", false], ["作業用", "/combo/%E4%BD%9C%E6%A5%AD%E7%94%A8", true]]);
-  assert.deepEqual(top.combos[1].playlists, INDEX_DATA.playlists.slice(0, 2).map((p) => p.name));
-  // 開く
-  const j = await (await w.fetch(new Request("https://mix.example/combo/%E4%BD%9C%E6%A5%AD%E7%94%A8?format=json"), env, CTX)).json();
-  assert.deepEqual(j.playlists, INDEX_DATA.playlists.slice(0, 2).map((p) => p.name));
-  assert.ok(j.videos.length > 0);
-  assert.equal((await w.fetch(new Request("https://mix.example/combo/nothing"), env, CTX)).status, 404);
-  // 削除（config.yaml の分も、未同期のうちは画面から消える）
-  await w.fetch(post("/api/combo", { action: "delete", name: "既存" }), env, CTX);
-  const after = await (await w.fetch(new Request("https://mix.example/api/combos"), env, CTX)).json();
-  assert.deepEqual(after.combos.map((c) => c.name), ["作業用"]);
-  assert.ok(calls);
+const ML_INDEX = {
+  ...INDEX_DATA,
+  videos: {
+    a1: { t: "曲a1", c: "A", ci: "UCa" }, a2: { t: "曲a2", c: "A", ci: "UCa" }, x: { t: "曲x", c: "X", ci: "UCx" },
+    o1: { t: "曲o1", c: "A", ci: "UCa" }, s1: { t: "曲s1", c: "S", ci: "UCs" }, c1: { t: "曲c1", c: "C" }, c2: { t: "曲c2", c: "C" },
+  },
+};
+
+test("オリジナルミックスリスト：定義の検査", async () => {
+  const { normalizeMixlist } = await import("../../src/mixlist.js");
+  const known = { playlists: new Set(["PL1", "PL2"]), channels: new Set(["UCa"]), videos: new Set(["a1", "a2", "x"]) };
+  assert.deepEqual(normalizeMixlist({ playlists: { items: ["PL1", "PL1", "PL2"], pick: 1 } }, known).definition,
+    { count: 50, playlists: { items: ["PL1", "PL2"], pick: 1 } });
+  assert.match(normalizeMixlist({}, known).error, /いずれか1つ/);
+  assert.match(normalizeMixlist({ count: 51, songs: ["a1"] }, known).error, /1〜50/);
+  assert.match(normalizeMixlist({ count: 0, songs: ["a1"] }, known).error, /1〜50/);
+  assert.match(normalizeMixlist({ playlists: { items: ["PL1", "PL2"], pick: 2 } }, known).error, /ピック/);   // 指定した数未満
+  assert.match(normalizeMixlist({ channels: { items: ["UCa"], pick: 1 } }, known).error, /ピック/);
+  assert.match(normalizeMixlist({ playlists: { items: ["PLnotmine"] } }, known).error, /管理していない/);
+  assert.match(normalizeMixlist({ songs: ["zz"] }, known).error, /管理していない/);
+  assert.match(normalizeMixlist({ count: 2, required: { items: ["a1", "a2", "x"] } }, known).error, /曲数（2）より多い/);
+  assert.ok(normalizeMixlist({ count: 2, required: { items: ["a1", "a2", "x"], pick: 2 } }, known).definition);
 });
 
+test("オリジナルミックスリスト：母集合・ピック・必須楽曲・曲数・重複なし", async () => {
+  const { generateMixlist, mixSources } = await import("../../src/mixlist.js");
+  const src = mixSources(ML_INDEX);
+  assert.deepEqual(src.channel.get("UCa"), ["a1", "a2", "o1"]);
+  assert.deepEqual(src.channel.get("name:C"), ["c1", "c2"]);
+  // 再生リスト（すべて）＝完全ランダム。重複は1つ
+  let g = generateMixlist({ count: 50, playlists: { items: ["PL1", "PL2"] } }, src, { shuffle: false });
+  assert.deepEqual(g.videos, ["a1", "a2", "x", "o1"]);
+  assert.equal(g.pool, 4);
+  // チャンネル＋楽曲、曲数で切る
+  g = generateMixlist({ count: 3, channels: { items: ["UCs"] }, songs: ["c1", "c2", "s1"] }, src, { shuffle: false });
+  assert.deepEqual(g.videos, ["s1", "c1", "c2"]);
+  // ピック：再生リストを1つだけ選ぶ
+  for (let k = 0; k < 10; k++) {
+    g = generateMixlist({ count: 50, playlists: { items: ["PL1", "PL4"], pick: 1 } }, src);
+    assert.equal(g.playlists.length, 1);
+    assert.deepEqual(new Set(g.videos), new Set(g.playlists[0] === "PL1" ? ["a1", "a2", "x"] : ["c1", "c2"]));
+  }
+  // 必須楽曲は指定の順で先頭、残りは母集合から（必須楽曲とは重ならない）
+  for (let k = 0; k < 10; k++) {
+    g = generateMixlist({ count: 4, playlists: { items: ["PL1", "PL2"] }, required: { items: ["c2", "x", "c1"] } }, src);
+    assert.deepEqual(g.videos.slice(0, 3), ["c2", "x", "c1"]);
+    assert.equal(g.videos.length, 4);
+    assert.equal(new Set(g.videos).size, 4);
+  }
+  // 必須楽曲のピック：その数だけ（順は指定のまま）
+  for (let k = 0; k < 10; k++) {
+    g = generateMixlist({ count: 50, required: { items: ["c2", "x", "c1"], pick: 2 } }, src);
+    assert.equal(g.videos.length, 2);
+    assert.deepEqual(g.videos, ["c2", "x", "c1"].filter((id) => g.videos.includes(id)));
+  }
+});
 
-test("再生リストの組み合わせ：名前の変更と並べ替え（トップで。同期前もすぐ反映）", async () => {
+test("オリジナルミックスリスト：保存するとすぐトップと /mixlist から開ける。config.yaml の分（以前の組み合わせも）と未同期の保存・削除を重ねる", async () => {
   setupWorld();
   const env = { ...ENV, DECISIONS: fakeNamespace() };
-  const ids = INDEX_DATA.playlists.map((p) => p.id);
-  const index = { ...INDEX_DATA, combos: [{ name: "A", playlists: [ids[0]] }, { name: "B", playlists: [ids[1]] }, { name: "C", playlists: [ids[0], ids[1]] }] };
+  const index = { ...ML_INDEX, mixlists: [{ name: "既存", count: 50, playlists: { items: ["PL1"] } }], combos: [{ name: "旧", playlists: ["PL4"] }] };
   const w = createHandler(index, SUG2);
-  const names = async () => (await (await w.fetch(new Request("https://mix.example/api/combos"), env, CTX)).json()).combos.map((c) => c.name);
-  let res = await w.fetch(post("/api/combo", { action: "rename", name: "A", to: "朝" }), env, CTX);
+  const definition = { count: 3, playlists: { items: ["PL1", "PL2"], pick: 1 }, channels: { items: ["UCa"] }, songs: ["s1"], required: { items: ["c1"] } };
+  let res = await w.fetch(post("/api/mixlist", { action: "save", name: "作業用", definition }), env, CTX);
+  assert.equal(res.status, 200);
+  assert.match((await res.json()).label, /次回の同期/);
+  // 同期が読む記録は、config.yaml にそのまま書ける形（チャンネル名・曲名つき）
+  const rec = await env.DECISIONS.get().get("mixlist:save", "作業用");
+  assert.deepEqual(JSON.parse(rec.dest), {
+    count: 3, playlists: { items: ["PL1", "PL2"], pick: 1 }, channels: { items: [{ id: "UCa", name: "A" }] },
+    songs: [{ id: "s1", title: "曲s1" }], required: { items: [{ id: "c1", title: "曲c1" }] },
+  });
+  for (const bad of [{ playlists: { items: ["PLnotmine"] } }, {}, { count: 99, songs: ["a1"] }, { channels: { items: ["UCa"], pick: 1 } }]) {
+    assert.equal((await w.fetch(post("/api/mixlist", { action: "save", name: "x", definition: bad }), env, CTX)).status, 400);
+  }
+  assert.equal((await w.fetch(post("/api/mixlist", { action: "save", name: " ", definition }), env, CTX)).status, 400);
+  const list = await (await w.fetch(new Request("https://mix.example/api/mixlists"), env, CTX)).json();
+  assert.deepEqual(list.mixlists.map((m) => [m.name, m.pending]), [["既存", false], ["旧", false], ["作業用", true]]);
+  assert.deepEqual(list.mixlists[2].channels, { items: ["UCa"] });
+  const top = await props(w, "/", env);
+  assert.deepEqual(top.mixlists.map((m) => [m.name, m.href]), [["既存", "/mixlist/%E6%97%A2%E5%AD%98"], ["旧", "/mixlist/%E6%97%A7"], ["作業用", "/mixlist/%E4%BD%9C%E6%A5%AD%E7%94%A8"]]);
+  assert.match(top.mixlists[2].summary, /再生リスト 2 から 1・チャンネル 1・楽曲 1・必須 1・3 曲/);
+  // 開く（必須楽曲が先頭、曲数まで）
+  for (let k = 0; k < 5; k++) {
+    const j = await (await w.fetch(new Request("https://mix.example/mixlist/%E4%BD%9C%E6%A5%AD%E7%94%A8?format=json&to=youtube"), env, CTX)).json();
+    assert.equal(j.videos[0], "c1");
+    assert.equal(j.videos.length, 3);
+    assert.equal(j.playlists.length, 1);
+  }
+  assert.equal((await w.fetch(new Request("https://mix.example/mixlist/nothing"), env, CTX)).status, 404);
+  // 以前のリンク
+  res = await w.fetch(new Request("https://mix.example/combo/%E6%97%A7?to=youtube"), env, CTX);
+  assert.equal(res.status, 301);
+  assert.equal(res.headers.get("location"), "/mixlist/%E6%97%A7?to=youtube");
+  // 削除（config.yaml の分も、未同期のうちは画面から消える）
+  await w.fetch(post("/api/mixlist", { action: "delete", name: "既存" }), env, CTX);
+  const after = await (await w.fetch(new Request("https://mix.example/api/mixlists"), env, CTX)).json();
+  assert.deepEqual(after.mixlists.map((m) => m.name), ["旧", "作業用"]);
+  assert.equal((await w.fetch(post("/api/mixlist", { action: "delete", name: "既存" }), env, CTX)).status, 404);
+});
+
+test("オリジナルミックスリスト：名前の変更と並べ替え（トップで。同期前もすぐ反映）", async () => {
+  setupWorld();
+  const env = { ...ENV, DECISIONS: fakeNamespace() };
+  const pl = (...items) => ({ count: 50, playlists: { items } });
+  const index = { ...ML_INDEX, mixlists: [{ name: "A", ...pl("PL1") }, { name: "B", ...pl("PL2") }, { name: "C", ...pl("PL1", "PL2") }] };
+  const w = createHandler(index, SUG2);
+  const names = async () => (await (await w.fetch(new Request("https://mix.example/api/mixlists"), env, CTX)).json()).mixlists.map((m) => m.name);
+  let res = await w.fetch(post("/api/mixlist", { action: "rename", name: "A", to: "朝" }), env, CTX);
   assert.equal(res.status, 200);
   assert.match((await res.json()).label, /「朝」に名前を変更/);
-  assert.equal((await w.fetch(post("/api/combo", { action: "rename", name: "B", to: "C" }), env, CTX)).status, 409);   // 同じ名前
-  assert.equal((await w.fetch(post("/api/combo", { action: "rename", name: "X", to: "Y" }), env, CTX)).status, 404);
+  assert.equal((await w.fetch(post("/api/mixlist", { action: "rename", name: "B", to: "C" }), env, CTX)).status, 409);
+  assert.equal((await w.fetch(post("/api/mixlist", { action: "rename", name: "X", to: "Y" }), env, CTX)).status, 404);
   assert.deepEqual(await names(), ["朝", "B", "C"]);
-  res = await w.fetch(post("/api/combo", { action: "order", names: ["C", "朝", "B"] }), env, CTX);
+  res = await w.fetch(post("/api/mixlist", { action: "order", names: ["C", "朝", "B"] }), env, CTX);
   assert.equal(res.status, 200);
   assert.deepEqual(await names(), ["C", "朝", "B"]);
-  assert.equal((await w.fetch(post("/api/combo", { action: "order", names: ["C", "朝"] }), env, CTX)).status, 409);   // 一覧と合わない
-  // 名前を変えた組み合わせも /combo から開ける
-  const j = await (await w.fetch(new Request(`https://mix.example/combo/${encodeURIComponent("朝")}?format=json`), env, CTX)).json();
+  assert.equal((await w.fetch(post("/api/mixlist", { action: "order", names: ["C", "朝"] }), env, CTX)).status, 409);
+  const j = await (await w.fetch(new Request(`https://mix.example/mixlist/${encodeURIComponent("朝")}?format=json&to=youtube`), env, CTX)).json();
   assert.ok(j.videos.length > 0);
-  // 保存してまだ同期していない組み合わせの名前を変えても、消えない
-  await w.fetch(post("/api/combo", { action: "save", name: "新", playlists: [ids[0]] }), env, CTX);
-  res = await w.fetch(post("/api/combo", { action: "rename", name: "新", to: "新2" }), env, CTX);
+  // 保存してまだ同期していないものの名前を変えても、消えない
+  await w.fetch(post("/api/mixlist", { action: "save", name: "新", definition: { songs: ["a1"] } }), env, CTX);
+  res = await w.fetch(post("/api/mixlist", { action: "rename", name: "新", to: "新2" }), env, CTX);
   assert.equal(res.status, 200);
   assert.ok((await names()).includes("新2"));
   assert.ok(!(await names()).includes("新"));
-  // 同期が読む記録
   const log = env.DECISIONS.get();
-  assert.equal((await log.get("combo:save", "A")).dest_name, "朝");
-  assert.deepEqual(JSON.parse((await log.get("combo:order", "all")).dest), ["C", "朝", "B"]);
+  assert.equal((await log.get("mixlist:save", "A")).dest_name, "朝");
+  assert.deepEqual(JSON.parse((await log.get("mixlist:order", "all")).dest), ["C", "朝", "B"]);
+  assert.deepEqual(JSON.parse((await log.get("mixlist:save", "新2")).dest), { count: 50, songs: [{ id: "a1", title: "曲a1" }] });
+});
+
+test("一時リストのシャッフル：ミックスは既定でランダムな順、shuffle=0 で再生リストの順。ほかは既定でそのまま、shuffle=1 でランダム", async () => {
+  setupWorld();
+  const env = { ...ENV, DECISIONS: fakeNamespace() };
+  const w = createHandler(ML_INDEX, SUG2);
+  const get = async (path) => (await (await w.fetch(new Request(`https://mix.example${path}`), env, CTX)).json()).videos;
+  for (let k = 0; k < 5; k++) assert.deepEqual(await get("/random?format=json&to=youtube&shuffle=0"), ["a1", "a2", "x", "o1", "s1", "c1", "c2"]);
+  const seen = new Set();
+  for (let k = 0; k < 30; k++) seen.add((await get("/random?format=json&to=youtube")).join());
+  assert.ok(seen.size > 1);
+  for (let k = 0; k < 5; k++) assert.deepEqual(await get("/make?format=json&v=c2,a1,x"), ["c2", "a1", "x"]);
+  const made = new Set();
+  for (let k = 0; k < 30; k++) made.add((await get("/make?format=json&v=c2,a1,x,o1&shuffle=1")).join());
+  assert.ok(made.size > 1);
 });
 
 test("要確認の管理外の再生リスト：管理外のまま確認済み・お気に入りの曲にする", async () => {

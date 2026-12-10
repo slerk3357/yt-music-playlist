@@ -1,4 +1,5 @@
-// オリジナルミックスリストの選曲と URL 組み立て（外部通信なし・テスト可能な部分）
+// ミックスの選曲と URL 組み立て（外部通信なし・テスト可能な部分）
+import { generateMixlist } from "./mixlist.js";
 
 export const MAX_VIDEOS = 50; // watch_videos に渡せる上限
 export const YTM_PACKAGE = "com.google.android.apps.youtube.music";
@@ -35,24 +36,42 @@ function unionVideos(playlists) {
   return [...set];
 }
 
+/** pool から n 曲を選ぶ。shuffle が false なら、選んだ曲を pool の順（再生リストの順）に並べる。 */
+export function pickFrom(pool, n, rand = cryptoRandom, shuffle = true) {
+  const chosen = sample(pool, n, rand);
+  if (shuffle) return chosen;
+  const at = new Map(pool.map((id, k) => [id, k]));
+  return chosen.sort((a, b) => at.get(a) - at.get(b));
+}
+
+/** クエリの shuffle（"1" / "0"）。指定がなければ fallback。 */
+export function shuffleParam(value, fallback) {
+  if (value === "1" || value === "true") return true;
+  if (value === "0" || value === "false") return false;
+  return fallback;
+}
+
 /**
- * ミックスの選曲。
+ * ミックスの選曲。params.shuffle が false なら、選んだ曲を再生リストの順に並べる（既定はランダムな順）。
  *   mode "random"    : 全再生リストの動画（重複は1つ）からランダム
  *   mode "playlists" : ランダムに k 個の再生リストを選び、その動画からランダム
  *   mode "top"       : 特にお気に入りのチャンネル name の ○○チャンネル＋その他○○＋特別再生リスト からランダム
+ *   mode "mixlist"   : オリジナルミックスリスト name（params.mixlists は保存してまだ同期していないものも含めた一覧、
+ *                      params.sources は src/mixlist.js の mixSources）
  * 戻り値 { videos, playlists: [選んだ再生リスト名], title } または { error, status }
  */
 export function pickMix(index, mode, params = {}, rand = cryptoRandom) {
   const n = clampCount(params.n);
+  const shuffle = params.shuffle !== false;
   const all = (index.playlists || []).filter((p) => (p.videos || []).length > 0);
   if (mode === "random") {
-    return { title: "完全ランダム", playlists: all.map((p) => p.name), videos: sample(unionVideos(all), n, rand) };
+    return { title: "完全ランダム", playlists: all.map((p) => p.name), videos: pickFrom(unionVideos(all), n, rand, shuffle) };
   }
   if (mode === "playlists") {
     const k = Math.max(1, Math.min(all.length || 1, Number.parseInt(params.k ?? "3", 10) || 3));
     const chosen = sample(all, k, rand);
     return { title: `ランダム再生リスト（${chosen.length}件）`, playlists: chosen.map((p) => p.name),
-             videos: sample(unionVideos(chosen), n, rand) };
+             videos: pickFrom(unionVideos(chosen), n, rand, shuffle) };
   }
   if (mode === "top") {
     const groups = index.top_favorites || [];
@@ -61,15 +80,17 @@ export function pickMix(index, mode, params = {}, rand = cryptoRandom) {
     if (!g) return { error: `特にお気に入りのチャンネル「${key}」が見つかりません`, status: 404 };
     const byId = new Map((index.playlists || []).map((p) => [p.id, p]));
     const pls = g.playlists.map((id) => byId.get(id)).filter(Boolean);
-    return { title: `${g.name} ミックス`, playlists: pls.map((p) => p.name), videos: sample(unionVideos(pls), n, rand) };
+    return { title: `${g.name} ミックス`, playlists: pls.map((p) => p.name), videos: pickFrom(unionVideos(pls), n, rand, shuffle) };
   }
-  if (mode === "combo") {
-    // 再生リストの組み合わせ（params.combos は保存してまだ同期していないものも含めた一覧）
-    const g = (params.combos || []).find((x) => x.name === (params.name ?? ""));
-    if (!g) return { error: `再生リストの組み合わせ「${params.name ?? ""}」が見つかりません`, status: 404 };
-    const byId = new Map((index.playlists || []).map((p) => [p.id, p]));
-    const pls = g.playlists.map((id) => byId.get(id)).filter(Boolean);
-    return { title: `${g.name}（組み合わせ）`, playlists: pls.map((p) => p.name), videos: sample(unionVideos(pls), n, rand) };
+  if (mode === "mixlist") {
+    const m = (params.mixlists || []).find((x) => x.name === (params.name ?? ""));
+    if (!m) return { error: `オリジナルミックスリスト「${params.name ?? ""}」が見つかりません`, status: 404 };
+    // 曲数は定義のもの（n を指定すれば、それより少なくできる）
+    const count = params.n ? Math.min(n, m.count || MAX_VIDEOS) : m.count || MAX_VIDEOS;
+    const g = generateMixlist({ ...m, count }, params.sources, { rand, shuffle });
+    const names = new Map((index.playlists || []).map((p) => [p.id, p.name]));
+    return { title: m.name, playlists: g.playlists.map((id) => names.get(id) || id), channels: g.channels, required: g.required,
+             pool: g.pool, videos: g.videos };
   }
   return { error: `不明なミックスの種類です: ${mode}`, status: 404 };
 }

@@ -47,11 +47,15 @@ export const CHANNEL_ACTIONS = ["watch", "keep", "none"];
 export const SKIP_REVIEW_TARGET = "skip:review";
 // 昇格の承認・却下（「昇格」の画面）。video = 昇格した曲の名前（config.yaml の songs の name）
 export const PROMOTION_TARGET = "promotion:review";
-// 再生リストの組み合わせ（「再生リスト」画面の「お気に入り」）。video = 組み合わせの名前、action save / delete、
-// dest = 再生リストの ID をカンマでつないだもの。同期が config.yaml の playlist_mixes に書く
+// オリジナルミックスリスト（「作成」画面で保存）。video = 名前、action save / delete / rename、
+// dest = 定義の JSON（save のとき。再生リストは ID、チャンネルは {id, name}、楽曲・必須楽曲は {id, title}）、
+// dest_name = 新しい名前（rename のとき）。同期が config.yaml の mixlists に書く
+export const MIXLIST_TARGET = "mixlist:save";
+export const MIXLIST_NAME_MAX = 60;
+// 並べ替え（video は "all"、dest は名前の並び＝JSON の配列）
+export const MIXLIST_ORDER_TARGET = "mixlist:order";
+// 以前の「再生リストの組み合わせ」の記録（dest = 再生リストの ID をカンマでつないだもの）。同期が mixlists に読み替える
 export const COMBO_TARGET = "combo:save";
-export const COMBO_NAME_MAX = 60;
-// 組み合わせの並べ替え（video は "all"、dest は名前の並び＝JSON の配列）
 export const COMBO_ORDER_TARGET = "combo:order";
 // 要確認の管理外の再生リスト（ignore_playlists）。video = 再生リストID、action keep（管理外のまま確認済み）/
 // song（お気に入りの曲の再生リストにする。dest_name = 曲名）/ none
@@ -64,9 +68,11 @@ export function validIds(target, video) {
   if (target === CHANNEL_TARGET) return CHANNEL_RE.test(String(video || ""));
   if (target === SKIP_REVIEW_TARGET) return /^[0-9A-Za-z_-]{11}$/.test(String(video || ""));
   if (target === PROMOTION_TARGET) return typeof video === "string" && video.trim() !== "" && video.length <= 200;
-  if (target === COMBO_ORDER_TARGET) return video === "all";
+  if (target === MIXLIST_ORDER_TARGET || target === COMBO_ORDER_TARGET) return video === "all";
   if (target === PLAYLIST_TARGET) return /^[0-9A-Za-z_-]{10,64}$/.test(String(video || ""));
-  if (target === COMBO_TARGET) return typeof video === "string" && video.trim() === video && video !== "" && video.length <= COMBO_NAME_MAX;
+  if (target === MIXLIST_TARGET || target === COMBO_TARGET) {
+    return typeof video === "string" && video.trim() === video && video !== "" && video.length <= MIXLIST_NAME_MAX;
+  }
   return ID_RE.test(String(target || "")) && /^[0-9A-Za-z_-]{11}$/.test(String(video || ""));
 }
 
@@ -165,13 +171,13 @@ export class DecisionLog {
     return { ok: true, record: rec };
   }
 
-  /** 再生リストの組み合わせの並べ替え（names は名前の並び）。 */
-  async decideComboOrder(names, info = {}) {
-    if (!Array.isArray(names) || !names.length || names.some((n) => !validIds(COMBO_TARGET, n))) {
+  /** オリジナルミックスリストの並べ替え（names は名前の並び）。 */
+  async decideMixlistOrder(names, info = {}) {
+    if (!Array.isArray(names) || !names.length || names.some((n) => !validIds(MIXLIST_TARGET, n))) {
       return { ok: false, status: 400, error: "並びが正しくありません" };
     }
     const rec = {
-      target: COMBO_ORDER_TARGET, video: "all", target_name: "再生リストの組み合わせの並び", title: null, channel: null,
+      target: MIXLIST_ORDER_TARGET, video: "all", target_name: "オリジナルミックスリストの並び", title: null, channel: null,
       action: "order", dest: JSON.stringify(names), dest_name: null, decided_at: this.now(), by: info.by ?? null,
     };
     await this.repo.put(rec);
@@ -179,23 +185,26 @@ export class DecisionLog {
   }
 
   /**
-   * 再生リストの組み合わせを保存する（save。ids は再生リストの ID）・消す（delete）・名前を変える（rename。info.to は新しい名前）。
-   * info は {by, to}。
+   * オリジナルミックスリストを保存する（save。definition は同期に渡す定義）・消す（delete）・名前を変える（rename。info.to は新しい名前）。
+   * info は {by, to}。定義の検査は呼ぶ側（src/mixlist.js の normalizeMixlist）で行う。
    */
-  async decideCombo(name, action, ids = [], info = {}) {
-    if (!validIds(COMBO_TARGET, name)) return { ok: false, status: 400, error: `名前は1〜${COMBO_NAME_MAX}文字で、前後に空白を入れないでください` };
+  async decideMixlist(name, action, definition = null, info = {}) {
+    if (!validIds(MIXLIST_TARGET, name)) return { ok: false, status: 400, error: `名前は1〜${MIXLIST_NAME_MAX}文字で、前後に空白を入れないでください` };
     if (!["save", "delete", "rename"].includes(action)) return { ok: false, status: 400, error: "action は save / delete / rename のどれかです" };
-    if (action === "save" && !ids.length) return { ok: false, status: 400, error: "再生リストを選んでください" };
+    if (action === "save" && !definition) return { ok: false, status: 400, error: "定義がありません" };
     const to = typeof info.to === "string" ? info.to.trim() : "";
-    if (action === "rename" && (!validIds(COMBO_TARGET, to) || to === name)) {
-      return { ok: false, status: 400, error: `新しい名前は1〜${COMBO_NAME_MAX}文字で、今の名前と違うものにしてください` };
+    if (action === "rename" && (!validIds(MIXLIST_TARGET, to) || to === name)) {
+      return { ok: false, status: 400, error: `新しい名前は1〜${MIXLIST_NAME_MAX}文字で、今の名前と違うものにしてください` };
     }
     const rec = {
-      target: COMBO_TARGET, video: name, target_name: "再生リストの組み合わせ", title: name, channel: null, action,
-      dest: action === "save" ? ids.join(",") : null, dest_name: action === "rename" ? to : null,
+      target: MIXLIST_TARGET, video: name, target_name: "オリジナルミックスリスト", title: name, channel: null, action,
+      dest: action === "save" ? JSON.stringify(definition) : null, dest_name: action === "rename" ? to : null,
       decided_at: this.now(), by: info.by ?? null,
     };
     await this.repo.put(rec);
+    // 以前の組み合わせの記録が同じ名前で残っていれば、こちらで置き換えたので反映済みにする（同期が古い記録で上書きしないように）
+    const old = await this.get(COMBO_TARGET, name);
+    if (old && !old.applied_at) await this.repo.put({ ...old, applied_at: this.now(), result: "superseded" });
     return { ok: true, record: rec };
   }
 
@@ -266,8 +275,10 @@ export function stateLabel(rec) {
     const what = rec.action === "song" ? `お気に入りの曲「${rec.dest_name}」にする` : "管理外のまま確認済みにする";
     return rec.applied_at ? `${what}（反映済み）` : `${what}（次回の同期で config.yaml に反映）`;
   }
-  if (rec.target === COMBO_ORDER_TARGET) return rec.applied_at ? "並べ替え済み" : "並べ替え（次回の同期で config.yaml に記録）";
-  if (rec.target === COMBO_TARGET) {
+  if (rec.target === MIXLIST_ORDER_TARGET || rec.target === COMBO_ORDER_TARGET) {
+    return rec.applied_at ? "並べ替え済み" : "並べ替え（次回の同期で config.yaml に記録）";
+  }
+  if (rec.target === MIXLIST_TARGET || rec.target === COMBO_TARGET) {
     if (rec.action === "rename") return rec.applied_at ? `「${rec.dest_name}」に名前を変更済み` : `「${rec.dest_name}」に名前を変更（次回の同期で記録）`;
     if (rec.action === "delete") return rec.applied_at ? "削除済み" : "削除（次回の同期で config.yaml から消す）";
     return rec.applied_at ? "保存済み" : "保存（次回の同期で config.yaml に記録）";

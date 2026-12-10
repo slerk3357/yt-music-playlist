@@ -1,5 +1,10 @@
 import { defineHandler } from 'void';
-import { mixRoute } from '../../src/app.js';
 
-// GET /combo/<name>  再生リストの組み合わせ <name>（「再生リスト」画面の「お気に入り」で保存したもの）から
-export const GET = defineHandler((c) => mixRoute(c, 'combo'));
+// GET /combo/<name>  以前の「再生リストの組み合わせ」のリンク。オリジナルミックスリスト（/mixlist/<name>）に移した
+export const GET = defineHandler((c) => {
+  const u = new URL(c.req.url);
+  return new Response(null, {
+    status: 301,
+    headers: { Location: `/mixlist/${encodeURIComponent(c.req.param('name') || '')}${u.search}`, 'Cache-Control': 'no-store' },
+  });
+});

@@ -1,9 +1,11 @@
 // 画面（pages/ の React コンポーネント）に渡すデータを作る。ページの loader（*.server.ts）から使う。
 // React に依存しない普通の関数なので、node --test でそのまま確かめられる。
 import {
-  ADD_ACTIONS, CHANNEL_TARGET, COMBO_ORDER_TARGET, COMBO_TARGET, PLAYLIST_TARGET, PROMOTION_TARGET, SKIP_REVIEW_TARGET, isFixed, stateLabel,
+  ADD_ACTIONS, CHANNEL_TARGET, COMBO_ORDER_TARGET, COMBO_TARGET, MIXLIST_ORDER_TARGET, MIXLIST_TARGET, PLAYLIST_TARGET, PROMOTION_TARGET,
+  SKIP_REVIEW_TARGET, isFixed, stateLabel,
 } from "./decisions.js";
 import { MAX_VIDEOS } from "./mix.js";
+import { channelKey, describeMixlist, normalizeMixlist, orderByNames } from "./mixlist.js";
 
 // 同期が書き出すデータ（data/mix/suggestions.json・review.json・index.json）の形
 export type SugItem = { id: string; title?: string; channel?: string; published_at?: string; reason?: string; in?: string[] };
@@ -50,10 +52,12 @@ export type MixIndex = {
   // added は videos と同じ順の、再生リストに入れた日（YYYY-MM-DD）
   playlists?: { id: string; name: string; kind?: string; videos?: string[]; added?: string[] }[];
   top_favorites?: { name: string; playlists: string[] }[];
-  // 再生リストの組み合わせ（config.yaml の playlist_mixes）
+  // オリジナルミックスリスト（config.yaml の mixlists。ID だけ）
+  mixlists?: MixlistDef[];
+  // 以前の「再生リストの組み合わせ」（同期で mixlists に移す前の index.json）
   combos?: { name: string; playlists: string[] }[];
-  // t 曲名・c チャンネル名・d 公開日（YYYY-MM-DD）・n 再生回数（上から3桁に丸めたもの）
-  videos?: Record<string, { t?: string; c?: string; d?: string; n?: number }>;
+  // t 曲名・c チャンネル名・ci チャンネルID・d 公開日（YYYY-MM-DD）・n 再生回数（上から3桁に丸めたもの）
+  videos?: Record<string, { t?: string; c?: string; ci?: string; d?: string; n?: number }>;
 };
 
 /**
@@ -65,6 +69,8 @@ export type Catalog = {
   generatedAt: string | null;
   playlists: { id: string; name: string; kind: string; count: number }[];
   channels: string[];
+  // channels と同じ順の、チャンネルの ID（分からなければ "name:チャンネル名"。src/mixlist.js の channelKey）
+  channelIds: string[];
   videos: CatalogVideo[];
 };
 export type DecisionRecord = {
@@ -139,49 +145,73 @@ export function undecided(g: SugGroup, decisions: Decisions | null): SugItem[] {
 
 /** 決定の保存先（D1）から決定を読む。使えなければ null。 */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-export type Combo = { name: string; playlists: string[]; pending: boolean };
+type Part = { items: string[]; pick?: number };
+export type MixlistDef = { name: string; count?: number; playlists?: Part; channels?: Part; songs?: string[]; required?: Part };
+export type Mixlist = MixlistDef & { count: number; pending: boolean };
+
+/** D1 の記録（dest は定義の JSON。以前の組み合わせはカンマ区切りの再生リストID）から、ID だけの定義を読む。 */
+function definitionFromRecord(r: DecisionRecord): unknown {
+  if (r.target === COMBO_TARGET) return { playlists: { items: String(r.dest || "").split(",").filter(Boolean) } };
+  try {
+    return JSON.parse(String(r.dest || ""));
+  } catch {
+    return null;
+  }
+}
 
 /**
- * 再生リストの組み合わせ：config.yaml の分（index.combos）に、まだ同期で反映していない保存・削除（D1）を重ねたもの。
- * 保存したらすぐにトップから再生できるようにする。管理していない再生リストは除く。
+ * オリジナルミックスリスト：config.yaml の分（index.mixlists。移す前の index.combos も）に、まだ同期で反映していない
+ * 保存・削除・名前の変更・並べ替え（D1）を重ねたもの。保存したらすぐにトップから再生できるようにする。
+ * 管理していない再生リストは除き、条件がなくなったものは出さない。
  */
-export function effectiveCombos(index: MixIndex, decisions: Decisions | null): Combo[] {
+export function effectiveMixlists(index: MixIndex, decisions: Decisions | null): Mixlist[] {
   const known = new Set((index.playlists || []).map((p) => p.id));
-  const out = new Map<string, Combo>();
-  for (const c of index.combos || []) out.set(c.name, { name: c.name, playlists: c.playlists.filter((id) => known.has(id)), pending: false });
+  const clean = (name: string, def: unknown, pending: boolean): Mixlist | null => {
+    const d = (def && typeof def === "object" ? def : {}) as Record<string, unknown>;
+    const pls = d.playlists as { items?: unknown[]; pick?: number } | undefined;
+    const items = (pls?.items || []).map((x) => (typeof x === "string" ? x : (x as { id?: string })?.id)).filter((id): id is string => !!id && known.has(id));
+    const fixed = { ...d, playlists: items.length ? { items, ...(pls?.pick && pls.pick < items.length ? { pick: pls.pick } : {}) } : undefined };
+    const r = normalizeMixlist(fixed);
+    return r.definition ? { name, ...r.definition, pending } as Mixlist : null;
+  };
+  let list: Mixlist[] = [];
+  for (const m of index.mixlists || []) {
+    const x = clean(m.name, m, false);
+    if (x) list.push(x);
+  }
+  for (const c of index.combos || []) {
+    const x = !list.some((y) => y.name === c.name) && clean(c.name, { playlists: { items: c.playlists } }, false);
+    if (x) list.push(x);
+  }
+  const targets = [MIXLIST_TARGET, MIXLIST_ORDER_TARGET, COMBO_TARGET, COMBO_ORDER_TARGET];
   const recs = [...(decisions?.values() || [])]
-    .filter((r) => (r.target === COMBO_TARGET || r.target === COMBO_ORDER_TARGET) && !r.applied_at)
+    .filter((r) => targets.includes(r.target) && !r.applied_at)
     .sort((a, b) => String(a.decided_at).localeCompare(String(b.decided_at)));
-  let combos = [...out.values()];
   for (const r of recs) {
-    if (r.target === COMBO_ORDER_TARGET) {
+    if (r.target === MIXLIST_ORDER_TARGET || r.target === COMBO_ORDER_TARGET) {
       let names: string[] = [];
       try {
         names = JSON.parse(String(r.dest || "[]")).map(String);
       } catch {
         names = [];
       }
-      const rank = new Map(names.map((n, k) => [n, k]));
-      combos = combos.map((c, k) => ({ c, k }))
-        .sort((a, b) => (rank.get(a.c.name) ?? names.length + a.k) - (rank.get(b.c.name) ?? names.length + b.k))
-        .map((x) => x.c);
+      list = orderByNames(list, names);
       continue;
     }
-    const at = combos.findIndex((c) => c.name === r.video);
+    const at = list.findIndex((m) => m.name === r.video);
     if (r.action === "delete") {
-      if (at >= 0) combos.splice(at, 1);
+      if (at >= 0) list.splice(at, 1);
     } else if (r.action === "rename") {
       const to = String(r.dest_name || "");
-      if (at >= 0 && to && !combos.some((c) => c.name === to)) combos[at] = { ...combos[at], name: to, pending: true };
+      if (at >= 0 && to && !list.some((m) => m.name === to)) list[at] = { ...list[at], name: to, pending: true };
     } else if (r.action === "save") {
-      const ids = String(r.dest || "").split(",").filter((id) => known.has(id));
-      if (!ids.length) continue;
-      const c = { name: r.video, playlists: ids, pending: true };
-      if (at >= 0) combos[at] = c;
-      else combos.push(c);
+      const m = clean(r.video, definitionFromRecord(r), true);
+      if (!m) continue;
+      if (at >= 0) list[at] = m;
+      else list.push(m);
     }
   }
-  return combos.filter((c) => c.playlists.length);
+  return list;
 }
 
 export async function readDecisions(c: any): Promise<Decisions | null> {
@@ -213,9 +243,9 @@ export function menuView({ index, sug, review }: { index: MixIndex; sug: Suggest
     tops: (index.top_favorites || []).map((g) => ({
       name: g.name, href: `/top/${encodeURIComponent(g.name)}`, playlists: g.playlists.length,
     })),
-    combos: effectiveCombos(index, decisions).map((g) => ({
-      name: g.name, href: `/combo/${encodeURIComponent(g.name)}`, pending: g.pending,
-      playlists: g.playlists.map((id) => names.get(id) || id),
+    mixlists: effectiveMixlists(index, decisions).map((m) => ({
+      name: m.name, href: `/mixlist/${encodeURIComponent(m.name)}`, pending: m.pending, summary: describeMixlist(m),
+      playlists: (m.playlists?.items || []).map((id) => names.get(id) || id),
     })),
     counts: {
       suggestions: count(sug.groups), hand: count(sug.hand), review: (review.items || []).length, cleanup: count(sug.cleanup),
@@ -422,15 +452,17 @@ export function catalogView(index: MixIndex): Catalog {
   const meta = index.videos || {};
   const chIndex = new Map<string, number>();
   const channels: string[] = [];
+  const channelIds: string[] = [];
   const byId = new Map<string, CatalogVideo>();
   playlists.forEach((pl, n) => {
     (pl.videos || []).forEach((id, k) => {
       let v = byId.get(id);
       if (!v) {
-        const ch = meta[id]?.c || "";
+        const ch = channelKey(meta[id]);
         if (!chIndex.has(ch)) {
           chIndex.set(ch, channels.length);
-          channels.push(ch);
+          channels.push(meta[id]?.c || "");
+          channelIds.push(ch);
         }
         v = { id, t: meta[id]?.t || id, c: chIndex.get(ch)!, p: [], a: [] };
         if (meta[id]?.d) v.d = meta[id]!.d;
@@ -445,6 +477,7 @@ export function catalogView(index: MixIndex): Catalog {
     generatedAt: index.generated_at || null,
     playlists: playlists.map((p) => ({ id: p.id, name: p.name, kind: p.kind || "other", count: (p.videos || []).length })),
     channels,
+    channelIds,
     videos: [...byId.values()],
   };
 }

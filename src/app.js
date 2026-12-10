@@ -7,10 +7,11 @@
 // YouTube Data API は使わない（クォータ消費 0）。一時リストは watch_videos で作る。
 import { ACTIONS, stateLabel } from "./decisions.js";
 import {
-  MAX_VIDEOS, YT_PACKAGE, escapeHtml, intentUrl, musicUrl, parseWatchRedirect, pickMix, watchVideosUrl,
+  MAX_VIDEOS, YT_PACKAGE, escapeHtml, intentUrl, musicUrl, parseWatchRedirect, pickMix, sample, shuffleParam, watchVideosUrl,
 } from "./mix.js";
+import { mixSources, normalizeMixlist } from "./mixlist.js";
 import {
-  EMPTY_REVIEW, EMPTY_SUGGESTIONS, catalogView, effectiveCombos, handIndex, handPending, managedIds, readDecisions, suggestionIndex,
+  EMPTY_REVIEW, EMPTY_SUGGESTIONS, catalogView, effectiveMixlists, handIndex, handPending, managedIds, readDecisions, suggestionIndex,
   undecided,
 } from "./views.ts";
 
@@ -21,6 +22,8 @@ export function buildData(index, suggestions, review, reports = []) {
     index, sug, review: { ...EMPTY_REVIEW, ...(review || {}) }, sugIndex: suggestionIndex(sug), handIndex: handIndex(sug),
     // 「再生リスト」用（組み込みデータから一度だけ作る）
     catalog: catalogView(index), managed: managedIds(index),
+    // オリジナルミックスリストの選曲に使う表（再生リスト・チャンネル → 動画）
+    sources: mixSources(index),
     reports: reports || [],
   };
 }
@@ -122,12 +125,15 @@ function fallbackPage(c, q, ids) {
 
 // ---- 一時リストへのリダイレクト ----------------------------------------------------------
 
-/** GET /random・/playlists?k=3・/top/<name> ミックス（YouTube Music の一時リストへ 302） */
+/**
+ * GET /random・/playlists?k=3・/top/<name>・/mixlist/<name> ミックス（YouTube Music の一時リストへ 302）。
+ * shuffle=0 なら選んだ曲を再生リストの順に並べる（既定は shuffle=1：ランダムな順）。
+ */
 export async function mixRoute(c, mode) {
   const q = query(c);
-  const index = c.get("data").index;
-  const combos = mode === "combo" ? effectiveCombos(index, await readDecisions(c)) : undefined;
-  const mix = pickMix(index, mode, { ...q, name: c.req.param("name"), combos });
+  const { index, sources } = c.get("data");
+  const mixlists = mode === "mixlist" ? effectiveMixlists(index, await readDecisions(c)) : undefined;
+  const mix = pickMix(index, mode, { ...q, name: c.req.param("name"), mixlists, sources, shuffle: shuffleParam(q.shuffle, true) });
   if (mix.error) return wantsJson(q) ? json(mix, mix.status) : text(mix.error, mix.status);
   if (mix.videos.length === 0) return text("対象の曲がありません", 404);
   // to=youtube なら watch_videos をそのまま開く。それ以外は YouTube Music の一時リスト（作れなければ選ぶ画面）
@@ -151,6 +157,8 @@ export async function mixRoute(c, mode) {
  * アプリだけのため）。to=youtube なら watch_videos をそのまま開く。Music の一時リストを作れなかったときは選ぶ画面。
  */
 async function openList(c, q, ids, name) {
+  // shuffle=1 なら一時リストの曲をランダムな順に並べる（既定はそのままの順）
+  if (shuffleParam(q.shuffle, false)) ids = sample(ids, ids.length);
   if (q.to === "youtube") {
     const target = youtubeOpen(q, ids);
     if (wantsJson(q)) return json({ name, videos: ids, temporary_list: null, open_url: target });
@@ -202,7 +210,8 @@ export async function cleanupOpenRoute(c) {
 }
 
 /**
- * GET /make?v=<動画ID>,<動画ID>,…&to=music|youtube 選んだ曲（管理している曲だけ・50曲まで・選んだ順）の一時リストを開く。
+ * GET /make?v=<動画ID>,<動画ID>,…&to=music|youtube&shuffle=0|1 選んだ曲（管理している曲だけ・50曲まで・選んだ順。
+ * shuffle=1 ならランダムな順）の一時リストを開く。
  * app=intent で Android のアプリを指定、format=json で URL だけを返す（画面の「リンクを作る」）。
  */
 export async function makeRoute(c) {
@@ -219,6 +228,8 @@ export async function makeRoute(c) {
     const error = `管理していない曲が含まれています: ${unknown.slice(0, 5).join(", ")}`;
     return wantsJson(q) ? json({ error }, 400) : text(error, 400);
   }
+  // shuffle=1 なら選んだ順ではなく、ランダムな順にする
+  if (shuffleParam(q.shuffle, false)) ids.splice(0, ids.length, ...sample(ids, ids.length));
   const youtube = watchVideosUrl(ids);   // YouTube は watch_videos をそのまま開く（YouTube 側で一時リストになる）
   if (q.to === "youtube" && !wantsJson(q)) return redirect(youtubeOpen(q, ids));
   // 画面の「リンクを作る」（format=json）は、YouTube Music の一時リストも作って両方を返す
@@ -327,13 +338,32 @@ export async function reviewPlaylistRoute(c) {
   return json({ record: r.record, label: stateLabel(r.record) });
 }
 
-/** GET /api/combos 再生リストの組み合わせ（保存してまだ同期していないものも含む）[{name, playlists: [ID], pending}] */
-export async function combosRoute(c) {
-  return json({ combos: effectiveCombos(c.get("data").index, await readDecisions(c)) });
+/** GET /api/mixlists オリジナルミックスリスト（保存してまだ同期していないものも含む。ID だけの定義と pending） */
+export async function mixlistsRoute(c) {
+  return json({ mixlists: effectiveMixlists(c.get("data").index, await readDecisions(c)) });
 }
 
-/** POST /api/combo 再生リストの組み合わせを保存・削除する {name, playlists: [ID], action: save|delete}（次の同期で config.yaml へ） */
-export async function comboRoute(c) {
+/**
+ * 同期に渡す定義（config.yaml にそのまま書ける形）。再生リストは ID（名前は同期が config.yaml から付ける）、
+ * チャンネルは {id, name}、楽曲・必須楽曲は {id, title}。
+ */
+export function destDefinition(def, data) {
+  const meta = data.index.videos || {};
+  const chName = new Map((data.catalog.channelIds || []).map((id, k) => [id, data.catalog.channels[k] || ""]));
+  const song = (id) => ({ id, title: meta[id]?.t || id });
+  const out = { count: def.count };
+  if (def.playlists) out.playlists = { ...def.playlists };
+  if (def.channels) out.channels = { ...def.channels, items: def.channels.items.map((id) => ({ id, name: chName.get(id) || id })) };
+  if (def.songs) out.songs = def.songs.map(song);
+  if (def.required) out.required = { ...def.required, items: def.required.items.map(song) };
+  return out;
+}
+
+/**
+ * POST /api/mixlist オリジナルミックスリストを保存・削除・名前の変更・並べ替えする（次の同期で config.yaml の mixlists へ）
+ *   {action: "save", name, definition} / {action: "delete", name} / {action: "rename", name, to} / {action: "order", names}
+ */
+export async function mixlistRoute(c) {
   const log = c.get("decisions");
   if (!log) return json({ error: "決定の保存先（D1）が使えません" }, 503);
   if (c.req.header("Origin") !== new URL(c.req.url).origin) return json({ error: "送信元が違います" }, 403);
@@ -341,40 +371,52 @@ export async function comboRoute(c) {
     return json({ error: "JSON で送ってください" }, 415);
   }
   const body = (await c.req.json().catch(() => null)) || {};
+  const data = c.get("data");
+  const by = c.get("email") || null;
+  const now = effectiveMixlists(data.index, await readDecisions(c));
   if (body.action === "order") {
-    const now = effectiveCombos(c.get("data").index, await readDecisions(c)).map((x) => x.name);
     const names = Array.isArray(body.names) ? body.names.map(String) : [];
-    if (names.length !== now.length || names.some((n) => !now.includes(n))) {
-      return json({ error: "組み合わせの一覧が変わりました（ページを読み込み直してください）" }, 409);
+    if (names.length !== now.length || names.some((n) => !now.some((m) => m.name === n))) {
+      return json({ error: "オリジナルミックスリストの一覧が変わりました（ページを読み込み直してください）" }, 409);
     }
-    const r = await log.decideComboOrder(names, { by: c.get("email") || null });
+    const r = await log.decideMixlistOrder(names, { by });
     if (!r.ok) return json({ error: r.error }, r.status);
     return json({ record: r.record, label: stateLabel(r.record) });
   }
   const name = typeof body.name === "string" ? body.name.trim() : "";
   if (body.action === "rename") {
-    const now = effectiveCombos(c.get("data").index, await readDecisions(c));
-    const cur = now.find((x) => x.name === name);
+    const cur = now.find((m) => m.name === name);
     const to = String(body.to || "").trim();
-    if (!cur) return json({ error: "この組み合わせはありません（ページを読み込み直してください）" }, 404);
-    if (now.some((x) => x.name === to)) return json({ error: "同じ名前の組み合わせがあります" }, 409);
-    // config.yaml にまだない（保存してまだ同期していない）組み合わせは、新しい名前で保存し直して古い名前を消す
+    if (!cur) return json({ error: "このオリジナルミックスリストはありません（ページを読み込み直してください）" }, 404);
+    if (now.some((m) => m.name === to)) return json({ error: "同じ名前のオリジナルミックスリストがあります" }, 409);
+    // config.yaml にまだない（保存してまだ同期していない）ものは、新しい名前で保存し直して古い名前を消す
     // （同じ名前の記録は1つだけなので、名前の変更の記録で上書きすると、保存が消えてしまうため）
-    if (!(c.get("data").index.combos || []).some((x) => x.name === name)) {
-      const saved = await log.decideCombo(to, "save", cur.playlists, { by: c.get("email") || null });
+    const synced = (data.index.mixlists || []).some((m) => m.name === name) || (data.index.combos || []).some((m) => m.name === name);
+    if (!synced) {
+      const saved = await log.decideMixlist(to, "save", destDefinition(cur, data), { by });
       if (!saved.ok) return json({ error: saved.error }, saved.status);
-      await log.decideCombo(name, "delete", [], { by: c.get("email") || null });
+      await log.decideMixlist(name, "delete", null, { by });
       return json({ record: saved.record, label: stateLabel(saved.record) });
     }
+    const r = await log.decideMixlist(name, "rename", null, { by, to });
+    if (!r.ok) return json({ error: r.error }, r.status);
+    return json({ record: r.record, label: stateLabel(r.record) });
   }
-  const known = new Set((c.get("data").index.playlists || []).map((p) => p.id));
-  const ids = Array.isArray(body.playlists) ? [...new Set(body.playlists.map(String))] : [];
-  if (body.action === "save" && ids.some((id) => !known.has(id))) {
-    return json({ error: "管理していない再生リストが含まれています（ページを読み込み直してください）" }, 400);
+  if (body.action === "delete") {
+    if (!now.some((m) => m.name === name)) return json({ error: "このオリジナルミックスリストはありません（ページを読み込み直してください）" }, 404);
+    const r = await log.decideMixlist(name, "delete", null, { by });
+    if (!r.ok) return json({ error: r.error }, r.status);
+    return json({ record: r.record, label: stateLabel(r.record) });
   }
-  const r = await log.decideCombo(name, body.action, ids, { by: c.get("email") || null, to: body.to });
+  if (body.action !== "save") return json({ error: "action は save / delete / rename / order のどれかです" }, 400);
+  const known = {
+    playlists: new Set((data.index.playlists || []).map((p) => p.id)), channels: new Set(data.catalog.channelIds || []), videos: data.managed,
+  };
+  const { definition, error } = normalizeMixlist(body.definition, known);
+  if (error) return json({ error }, 400);
+  const r = await log.decideMixlist(name, "save", destDefinition(definition, data), { by });
   if (!r.ok) return json({ error: r.error }, r.status);
-  return json({ record: r.record, label: stateLabel(r.record) });
+  return json({ record: r.record, label: stateLabel(r.record), definition });
 }
 
 /** POST /api/promotion 昇格を承認・却下する {name, action: approve|reject|none}（却下は次の同期で songs から外し、promotion.ignore に足す） */
