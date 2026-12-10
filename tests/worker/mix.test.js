@@ -1053,15 +1053,28 @@ test("オリジナルミックスリスト：名前の変更と並べ替え（�
   assert.deepEqual(JSON.parse((await log.get("mixlist:save", "新2")).dest), { count: 50, songs: [{ id: "a1", title: "曲a1" }] });
 });
 
-test("一時リストのシャッフル：ミックスは既定でランダムな順、shuffle=0 で再生リストの順。ほかは既定でそのまま、shuffle=1 でランダム", async () => {
+test("一時リストのシャッフル：既定はどこもオフ（ミックスは再生リストの順、ほかはそのまま）。shuffle=1 なら必須楽曲も含めてランダム", async () => {
   setupWorld();
   const env = { ...ENV, DECISIONS: fakeNamespace() };
-  const w = createHandler(ML_INDEX, SUG2);
+  const index = { ...ML_INDEX, mixlists: [{ name: "M", count: 4, playlists: { items: ["PL1"] }, required: { items: ["c2", "c1"] } }] };
+  const w = createHandler(index, SUG2);
   const get = async (path) => (await (await w.fetch(new Request(`https://mix.example${path}`), env, CTX)).json()).videos;
-  for (let k = 0; k < 5; k++) assert.deepEqual(await get("/random?format=json&to=youtube&shuffle=0"), ["a1", "a2", "x", "o1", "s1", "c1", "c2"]);
+  for (let k = 0; k < 5; k++) assert.deepEqual(await get("/random?format=json&to=youtube"), ["a1", "a2", "x", "o1", "s1", "c1", "c2"]);
   const seen = new Set();
-  for (let k = 0; k < 30; k++) seen.add((await get("/random?format=json&to=youtube")).join());
+  for (let k = 0; k < 30; k++) seen.add((await get("/random?format=json&to=youtube&shuffle=1")).join());
   assert.ok(seen.size > 1);
+  for (let k = 0; k < 5; k++) {
+    const v = await get("/mixlist/M?format=json&to=youtube");
+    assert.deepEqual(v.slice(0, 2), ["c2", "c1"]);   // 必須楽曲は指定の順で先頭、残りは再生リストの順
+    assert.deepEqual(v.slice(2), ["a1", "a2", "x"].filter((id) => v.includes(id)));
+  }
+  const heads = new Set();
+  for (let k = 0; k < 40; k++) {
+    const v = await get("/mixlist/M?format=json&to=youtube&shuffle=1");
+    assert.ok(v.includes("c1") && v.includes("c2") && v.length === 4);
+    heads.add(v.slice(0, 2).join());
+  }
+  assert.ok(heads.size > 1);   // 必須楽曲も並べ替わる
   for (let k = 0; k < 5; k++) assert.deepEqual(await get("/make?format=json&v=c2,a1,x"), ["c2", "a1", "x"]);
   const made = new Set();
   for (let k = 0; k < 30; k++) made.add((await get("/make?format=json&v=c2,a1,x,o1&shuffle=1")).join());

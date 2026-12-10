@@ -172,7 +172,7 @@ export default function Builder() {
   const [making, setMaking] = useState(false);
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
-  const [shuffled] = useShuffle('builder', true);
+  const [shuffled] = useShuffle('builder', false);
   const android = useAndroid();
 
   const loadSaved = async () => {
@@ -722,7 +722,7 @@ export default function Builder() {
           </details>
           {!valid && catalog && checked.error && touched && <p className="text-destructive text-xs">{checked.error}</p>}
           {notice && <p className="text-muted-foreground text-xs">{notice}</p>}
-          <ShuffleToggle scope="builder" fallback={true} />
+          <ShuffleToggle scope="builder" fallback={false} />
           <div className="flex flex-wrap gap-2">
             <Button size="sm" variant="secondary" disabled={!valid} onClick={generate}>
               {preview ? <RefreshCw /> : <Wand2 />}

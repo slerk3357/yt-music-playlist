@@ -127,13 +127,13 @@ function fallbackPage(c, q, ids) {
 
 /**
  * GET /random・/playlists?k=3・/top/<name>・/mixlist/<name> ミックス（YouTube Music の一時リストへ 302）。
- * shuffle=0 なら選んだ曲を再生リストの順に並べる（既定は shuffle=1：ランダムな順）。
+ * shuffle=1 なら選んだ曲（必須楽曲も含む）をランダムな順に並べる（既定は shuffle=0：再生リストの順。必須楽曲は先頭）。
  */
 export async function mixRoute(c, mode) {
   const q = query(c);
   const { index, sources } = c.get("data");
   const mixlists = mode === "mixlist" ? effectiveMixlists(index, await readDecisions(c)) : undefined;
-  const mix = pickMix(index, mode, { ...q, name: c.req.param("name"), mixlists, sources, shuffle: shuffleParam(q.shuffle, true) });
+  const mix = pickMix(index, mode, { ...q, name: c.req.param("name"), mixlists, sources, shuffle: shuffleParam(q.shuffle, false) });
   if (mix.error) return wantsJson(q) ? json(mix, mix.status) : text(mix.error, mix.status);
   if (mix.videos.length === 0) return text("対象の曲がありません", 404);
   // to=youtube なら watch_videos をそのまま開く。それ以外は YouTube Music の一時リスト（作れなければ選ぶ画面）

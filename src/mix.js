@@ -37,7 +37,7 @@ function unionVideos(playlists) {
 }
 
 /** pool から n 曲を選ぶ。shuffle が false なら、選んだ曲を pool の順（再生リストの順）に並べる。 */
-export function pickFrom(pool, n, rand = cryptoRandom, shuffle = true) {
+export function pickFrom(pool, n, rand = cryptoRandom, shuffle = false) {
   const chosen = sample(pool, n, rand);
   if (shuffle) return chosen;
   const at = new Map(pool.map((id, k) => [id, k]));
@@ -52,7 +52,7 @@ export function shuffleParam(value, fallback) {
 }
 
 /**
- * ミックスの選曲。params.shuffle が false なら、選んだ曲を再生リストの順に並べる（既定はランダムな順）。
+ * ミックスの選曲。params.shuffle が true なら選んだ曲をランダムな順に、そうでなければ再生リストの順に並べる（既定）。
  *   mode "random"    : 全再生リストの動画（重複は1つ）からランダム
  *   mode "playlists" : ランダムに k 個の再生リストを選び、その動画からランダム
  *   mode "top"       : 特にお気に入りのチャンネル name の ○○チャンネル＋その他○○＋特別再生リスト からランダム
@@ -62,7 +62,7 @@ export function shuffleParam(value, fallback) {
  */
 export function pickMix(index, mode, params = {}, rand = cryptoRandom) {
   const n = clampCount(params.n);
-  const shuffle = params.shuffle !== false;
+  const shuffle = params.shuffle === true;
   const all = (index.playlists || []).filter((p) => (p.videos || []).length > 0);
   if (mode === "random") {
     return { title: "完全ランダム", playlists: all.map((p) => p.name), videos: pickFrom(unionVideos(all), n, rand, shuffle) };

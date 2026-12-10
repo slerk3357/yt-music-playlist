@@ -17,7 +17,7 @@ import type { Props } from './index.server';
 // ミックスは YouTube Music か YouTube へリダイレクトするので、画面遷移ではなく普通のリンクで開く
 function MixLink({ href, icon, label, note }: { href: string; icon: ReactNode; label: string; note?: string }) {
   const join = href.includes('?') ? '&' : '?';
-  const [shuffle] = useShuffle('mix', true);
+  const [shuffle] = useShuffle('mix', false);
   return (
     <div className="flex items-center gap-3 rounded-lg border px-4 py-3">
       <span className="bg-secondary text-secondary-foreground flex size-9 shrink-0 items-center justify-center rounded-md">{icon}</span>
@@ -92,7 +92,7 @@ export default function Menu({ generatedAt, playlists, videos, tops, mixlists, c
       </div>
 
       <section className="mt-6 space-y-2">
-        <ShuffleToggle scope="mix" fallback={true} className="mb-1" />
+        <ShuffleToggle scope="mix" fallback={false} className="mb-1" />
         <MixLink href="/random" icon={<Shuffle className="size-5" />} label="完全ランダム" />
         <MixLink href="/playlists?k=3" icon={<ListMusic className="size-5" />} label="ランダム再生リスト" note="3つの再生リストから" />
         <Link

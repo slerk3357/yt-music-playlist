@@ -93,11 +93,11 @@ export function channelKey(meta) {
 }
 
 /**
- * 選曲。shuffle が false なら、母集合から選んだ曲を母集合の順（再生リストの順）に並べる（必須楽曲は指定の順で先頭）。
- * true なら、選んだ曲をランダムに並べる（必須楽曲は先頭のまま）。
+ * 選曲。shuffle が false（既定）なら、必須楽曲を指定の順で先頭に置き、母集合から選んだ曲を母集合の順（再生リストの順）に並べる。
+ * true なら、必須楽曲も含めて全体をランダムに並べる（必須楽曲が入ることは変わらない）。
  * 戻り値 {videos, required, playlists: [選んだ再生リストID], channels: [選んだチャンネルID], pool: 母集合の曲数}
  */
-export function generateMixlist(def, sources, { rand = cryptoRandom, shuffle = true } = {}) {
+export function generateMixlist(def, sources, { rand = cryptoRandom, shuffle = false } = {}) {
   const count = Math.max(1, Math.min(MAX_VIDEOS, Number(def.count) || MAX_VIDEOS));
   const choose = (part) => {
     const items = itemsOf(def, part);
@@ -118,11 +118,15 @@ export function generateMixlist(def, sources, { rand = cryptoRandom, shuffle = t
   const head = new Set(required);
   const rest = unique.filter((id) => !head.has(id));
   let chosen = sample(rest, count - required.length, rand);
-  if (!shuffle) {
+  let videos;
+  if (shuffle) {
+    videos = sample([...required, ...chosen], required.length + chosen.length, rand);
+  } else {
     const at = new Map(rest.map((id, k) => [id, k]));
     chosen = [...chosen].sort((a, b) => at.get(a) - at.get(b));
+    videos = [...required, ...chosen];
   }
-  return { videos: [...required, ...chosen], required, playlists, channels, pool: uniq([...unique, ...required]).length };
+  return { videos, required, playlists, channels, pool: uniq([...unique, ...required]).length };
 }
 
 /** 一覧に出す短い説明（例：「再生リスト 3 から 2・チャンネル 1・楽曲 5・必須 2・30 曲」）。 */
