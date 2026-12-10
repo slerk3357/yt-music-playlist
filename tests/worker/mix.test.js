@@ -1005,3 +1005,14 @@ test("要確認の管理外の再生リスト：管理外のまま確認済み�
   await log.ack([{ target: "playlist:review", video: "PLreviewaaaa", decided_at: rec.decided_at, result: "applied" }]);
   assert.equal((await send({ playlist: "PLreviewaaaa", action: "none" })).status, 409);
 });
+
+
+test("要確認のチャンネル：理由の曲をすべて出す", async () => {
+  setupWorld();
+  const review = { version: 1, generated_at: null, items: [{ kind: "channel", id: "UCx", name: "X", video: "v1",
+    videos: [{ id: "v1", title: "曲1", playlist: "その他の曲" }, { id: "v2", title: "曲2", playlist: "ボブ" }] }] };
+  const v = await props(createHandler(INDEX_DATA, SUG2, review), "/review");
+  const it = v.sections.find((s) => s.kind === "channel").items[0];
+  assert.deepEqual(it.reasons.map((r) => [r.title, r.playlist, r.url]),
+    [["曲1", "その他の曲", "https://youtu.be/v1"], ["曲2", "ボブ", "https://youtu.be/v2"]]);
+});

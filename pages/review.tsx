@@ -212,7 +212,21 @@ export default function Review({ generatedAt, total, sections, entries, canDecid
                         {it.note ? `・${it.note}` : ''}
                       </p>
                       {s.kind === 'skip' && <SkipDetail it={it} canDecide={canDecide} />}
-                      {it.videoUrl && (
+                      {it.reasons.length > 0 ? (
+                        <details className="mt-1 text-sm" open={it.reasons.length <= 5}>
+                          <summary className="cursor-pointer">理由の曲（{it.reasons.length} 曲。管理している再生リストに入っている、このチャンネルの曲）</summary>
+                          <ul className="mt-1 space-y-0.5">
+                            {it.reasons.map((v) => (
+                              <li key={v.id} className="[overflow-wrap:anywhere]">
+                                <a href={v.url} className="inline-flex items-start gap-1 underline-offset-4 hover:underline">
+                                  <PlayCircle className="mt-0.5 size-4 shrink-0" />{v.title}
+                                </a>
+                                {v.playlist && <span className="text-muted-foreground text-xs">（{v.playlist}）</span>}
+                              </li>
+                            ))}
+                          </ul>
+                        </details>
+                      ) : it.videoUrl && (
                         <a href={it.videoUrl} className="mt-1 inline-flex items-center gap-1 text-sm underline-offset-4 hover:underline">
                           <PlayCircle className="size-4" />理由の曲を YouTube で開く
                         </a>

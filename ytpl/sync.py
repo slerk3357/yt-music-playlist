@@ -103,6 +103,11 @@ def write_review(path: Path, items: list[dict], now: datetime, entries: list[dic
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
+def with_reasons(items: list[dict], reasons: dict) -> list[dict]:
+    """要確認のチャンネルに、理由の曲（管理している再生リストに入っている、そのチャンネルの曲）をすべて付ける（videos）。"""
+    return [{**it, "videos": reasons.get(it["id"], [])} if it.get("kind") == "channel" else it for it in items]
+
+
 def skip_review_items(skipped, conflicts: list[dict]) -> list[dict]:
     """要確認の「管理しない曲」：両方に入っている曲（state both。どちらかから消せば消える）と、
     記録から外した曲（state released。画面で確認済みにすると消える）。"""
@@ -614,7 +619,8 @@ def run(config_path="config.yaml", data_dir="data", report_dir="reports",
                                   for v, r in sorted(skipped.videos.items(), key=lambda kv: kv[1].get("since") or "",
                                                      reverse=True)]
             write_review(data / "mix" / "review.json",
-                         review_items(cfg) + skip_review_items(skipped, skip_conflicts)
+                         with_reasons(review_items(cfg), rules.channel_reason_videos(cfg, ledger.docs))
+                         + skip_review_items(skipped, skip_conflicts)
                          + [{"kind": "promotion", "id": pid, "name": r.get("name") or pid, "since": r.get("at")}
                             for pid, r in sorted((state.get("rejected_promotions") or {}).items())]
                          + [{"kind": "missing", "id": pid, "name": r.get("name") or pid, "since": r.get("since"),
@@ -763,6 +769,12 @@ def run(config_path="config.yaml", data_dir="data", report_dir="reports",
         state.pop("auto_added_channels", None)   # 前の版の記録（もう使わない）
         from .pull_config import add_review_links
         add_review_links(cfg, ledger.docs)   # 前の版で付けた「# 要確認」に、理由の曲のリンクを書き足す
+        # 理由の曲（管理している再生リストに入っている、そのチャンネルの曲）が1つもなくなった「# 要確認」のチャンネルは外す
+        from .pull_config import drop_unreasoned_channels
+        reasons = rules.channel_reason_videos(cfg, ledger.docs)
+        for d in drop_unreasoned_channels(cfg, reasons):
+            rep.add("要確認から外したチャンネル（理由の曲が、管理している再生リストからなくなったため。ignore_channels からも外す）",
+                    f"{d['name']}（{d['id']}）")
         found = rules.unlisted_channels(cfg, ledger.docs)
         if found:
             from .pull_config import add_ignored_channels

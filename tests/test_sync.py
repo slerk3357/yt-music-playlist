@@ -856,8 +856,12 @@ def test_unlisted_channels_are_added_to_ignore_channels(tmp_path, capsys):
     # Worker の「要確認」画面用の一覧
     import json
     review = json.loads((tmp_path / "data/mix/review.json").read_text(encoding="utf-8"))["items"]
-    assert {"kind": "channel", "section": "ignore_channels", "id": X, "name": "新人X",
-            "note": "2026-01-11 自動追加：「その他の曲」の「新しい曲 / 新人X」", "video": "n1"} in review
+    item = next(it for it in review if it["id"] == X)
+    assert {k: item[k] for k in ("kind", "section", "name", "note", "video")} == {
+        "kind": "channel", "section": "ignore_channels", "name": "新人X",
+        "note": "2026-01-11 自動追加：「その他の曲」の「新しい曲 / 新人X」", "video": "n1"}
+    # 理由の曲はすべて（管理している再生リストに入っている、そのチャンネルの曲）
+    assert sorted((v["id"], v["playlist"]) for v in item["videos"]) == [("n1", "その他の曲"), ("n2", "ボブチャンネル")]
     assert "https://youtu.be/n1）" in line                              # コメントに、理由の曲へのリンク
     assert not any(it["id"] == Y for it in review)                    # 「# 要確認」のないものは出さない
     from ytpl.store import Catalog
@@ -1493,3 +1497,29 @@ def test_playlist_mix_rename_and_order(tmp_path):
     assert [m["name"] for m in Config(tmp_path / "config.yaml").raw["playlist_mixes"]] == ["B", "朝"]
     idx = json.loads((tmp_path / "data/mix/index.json").read_text(encoding="utf-8"))
     assert [c["name"] for c in idx["combos"]] == ["B", "朝"]
+
+
+def test_review_channel_without_reason_is_dropped(tmp_path):
+    """要確認のチャンネルは、理由の曲が管理している再生リストから1つもなくなったら、要確認からも ignore_channels からも外す。
+    確認済み（「# 要確認」のない）ものは残す。"""
+    import json
+    yt = setup(tmp_path)
+    run(yt=yt, now=day(1, 10), remote=None, **kw(tmp_path))
+    X, Y = C("newcomer"), C("kept")
+    yt.v["n1"] = V("n1", "新しい曲 / 新人X", X, "01-05", ch_title="新人X")
+    yt.pl["PLmisc"]["items"].append("n1")
+    cfg_path = tmp_path / "config.yaml"
+    cfg_path.write_text(cfg_path.read_text(encoding="utf-8") + f'ignore_channels:\n  - {{id: "{Y}", name: "確認済みY"}}\n',
+                        encoding="utf-8")
+    run(yt=yt, now=day(1, 11), remote=None, **kw(tmp_path))
+    assert X in cfg_path.read_text(encoding="utf-8")
+    yt.pl["PLmisc"]["items"].remove("n1")                 # 理由の曲を再生リストから消した
+    text = run(yt=yt, now=day(1, 12), remote=None, **kw(tmp_path))
+    assert "要確認から外したチャンネル" in text and f"新人X（{X}）" in text
+    out = cfg_path.read_text(encoding="utf-8")
+    assert X not in out and Y in out                       # 確認済みのものは残す
+    assert rules.validate(Config(cfg_path)) == []
+    review = json.loads((tmp_path / "data/mix/review.json").read_text(encoding="utf-8"))["items"]
+    assert not any(it["id"] == X for it in review)
+    text = run(yt=yt, now=day(1, 13), remote=None, **kw(tmp_path))   # 理由がないので、また足すこともない
+    assert X not in cfg_path.read_text(encoding="utf-8") and "ignore_channels に追加したチャンネル" not in text

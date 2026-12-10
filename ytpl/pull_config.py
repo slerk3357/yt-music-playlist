@@ -374,6 +374,37 @@ def _ignore_index(cfg: Config, channel_id: str, section: str = "ignore_channels"
     raise ValueError(f"{section} にこの{what}がありません（すでに移したか、消した可能性があります）")
 
 
+def _remove_item(seq: CommentedSeq, i: int) -> None:
+    """ignore_channels などから i 番目を外す。行末のコメントの2行目以降は、次の項目の前に書いたものなので前の項目に付け替える。"""
+    tok, first, sep, rest = _review_comment(seq, i)
+    del seq[i]
+    if rest and i > 0:
+        prev = (seq.ca.items.get(i - 1) or [None])[0]
+        if prev is not None:
+            prev.value = prev.value.rstrip("\n") + "\n" + rest
+
+
+def drop_unreasoned_channels(cfg: Config, reasons: dict) -> list[dict]:
+    """ignore_channels の「# 要確認」のチャンネルのうち、理由の曲（管理している再生リストに入っている、そのチャンネルの曲）が
+    もう1つもないものを外す（確認済みのもの＝「# 要確認」のないものは残す）。外したもの [{id, name}] を返す（保存はしない）。"""
+    seq = cfg.doc.get("ignore_channels")
+    if not isinstance(seq, CommentedSeq):
+        return []
+    drop = []
+    for i, item in enumerate(seq):
+        _, first, _, _ = _review_comment(seq, i)
+        cid = str(item.get("id") or "") if isinstance(item, dict) else ""
+        if cid and first.lstrip("#").strip().startswith(REVIEW_MARK) and not reasons.get(cid):
+            drop.append(i)
+    out = []
+    for i in reversed(drop):
+        out.append({"id": str(seq[i].get("id")), "name": str(seq[i].get("name") or "")})
+        _remove_item(seq, i)
+    if out:
+        _mark_dirty(cfg)
+    return list(reversed(out))
+
+
 def _review_comment(seq: CommentedSeq, i: int) -> tuple[object, str, str, str]:
     """i 番目の項目の行末コメント（トークン、1行目、改行、2行目以降）。"""
     tok = (seq.ca.items.get(i) or [None])[0]
@@ -425,13 +456,7 @@ def watch_channel(cfg: Config, channel_id: str, tier: str, entry_name: str, *, d
         where = f"{tier} に新しい項目「{entry_name}」を作成"
     if dry_run:
         return where
-    # ignore_channels から外す（行末のコメントの2行目以降は、次の項目の前に書いたものなので前の項目に付け替える）
-    tok, first, sep, rest = _review_comment(seq, i)
-    del seq[i]
-    if rest and i > 0:
-        prev = (seq.ca.items.get(i - 1) or [None])[0]
-        if prev is not None:
-            prev.value = prev.value.rstrip("\n") + "\n" + rest
+    _remove_item(seq, i)
     if target is not None:
         node = _find_entry_node(cfg, key, entry_name)
         chans = node.get("channels")
@@ -470,13 +495,7 @@ def playlist_to_song(cfg: Config, playlist_id: str, song_name: str, *, dry_run: 
     pl_name = str(seq[i].get("name") or song_name)
     if dry_run:
         return f"お気に入りの曲「{song_name}」"
-    tok, first, sep, rest = _review_comment(seq, i)
-    del seq[i]
-    if rest and i > 0:
-        seq.ca.items[i - 1] = [tok, None, None, None]
-        tok.value = "\n" + rest
-    elif tok is not None:
-        seq.ca.items.pop(i, None)
+    _remove_item(seq, i)
     songs = cfg.doc.get("songs")
     if not isinstance(songs, CommentedSeq):
         songs = CommentedSeq(list(songs or []))

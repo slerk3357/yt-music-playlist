@@ -39,6 +39,8 @@ export type ReviewItem = {
   kind: string; id: string; name?: string; note?: string; section?: string; video?: string;
   // kind skip（管理しない曲）：入っている管理中の再生リスト、both（両方に入っている）/ released（記録から外した）、外した日
   channel?: string; where?: string[]; state?: string; since?: string;
+  // kind channel：理由の曲（管理している再生リストに入っている、そのチャンネルの曲）すべて
+  videos?: { id: string; title?: string; playlist?: string }[];
 };
 export type Review = {
   version: number; generated_at: string | null; items: ReviewItem[]; entries?: { tier: string; name: string }[]; ignored?: Ignored;
@@ -396,6 +398,9 @@ export function reviewView(review: Review, decisions: Decisions | null = null) {
         id: it.id, name: it.name || it.id, note: it.note || "", url: k.link(it.id),
         // 理由になった曲（config.yaml のコメントにあるリンク）
         videoUrl: it.video ? `https://youtu.be/${encodeURIComponent(it.video)}` : null,
+        reasons: (it.videos || []).map((v) => ({
+          id: v.id, title: v.title || v.id, playlist: v.playlist || "", url: `https://youtu.be/${encodeURIComponent(v.id)}`,
+        })),
         ...(() => {
           const target = kind === "channel" ? CHANNEL_TARGET : kind === "skip" ? SKIP_REVIEW_TARGET
             : kind === "playlist" ? PLAYLIST_TARGET : null;

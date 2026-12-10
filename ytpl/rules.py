@@ -859,6 +859,24 @@ def build_targets(cfg: Config, idx: Index, roles: dict[str, dict],
     return out
 
 
+def channel_reason_videos(cfg: Config, ledger_docs: dict) -> dict[str, list[dict]]:
+    """管理している再生リストに入っている曲を、投稿チャンネルごとに集める（要確認のチャンネルの「理由の曲」）。
+    チャンネルID -> [{id, title, playlist}]（同じ動画は1回だけ）。"""
+    managed = {p.id for p in declared_playlists(cfg) if p.id} - ignored_playlist_ids(cfg) - unmanaged_fixed_ids(cfg)
+    out: dict[str, list[dict]] = {}
+    seen: set[tuple[str, str]] = set()
+    for pid, doc in ledger_docs.items():
+        if pid not in managed or doc.get("deleted_since"):
+            continue
+        for e in (doc.get("items") or {}).values():
+            ch, vid = e.get("channel_id"), e.get("video_id")
+            if e.get("status") != "present" or not ch or not vid or (ch, vid) in seen:
+                continue
+            seen.add((ch, vid))
+            out.setdefault(ch, []).append({"id": vid, "title": e.get("title") or vid, "playlist": doc.get("title") or pid})
+    return out
+
+
 def unlisted_channels(cfg: Config, ledger_docs: dict) -> dict[str, dict]:
     """管理対象の再生リストに入っている動画の投稿チャンネルのうち、config.yaml で監視対象にも
     ignore_channels にもなっていないもの。チャンネルID -> {id, name, where, video}（where は見つけた場所の1つ、video はその動画ID）。
@@ -870,7 +888,7 @@ def unlisted_channels(cfg: Config, ledger_docs: dict) -> dict[str, dict]:
     managed = {p.id for p in declared_playlists(cfg) if p.id} - ignored_playlist_ids(cfg) - unmanaged_fixed_ids(cfg)
     out: dict[str, dict] = {}
     for pid, doc in ledger_docs.items():
-        if pid not in managed:
+        if pid not in managed or doc.get("deleted_since"):
             continue
         for e in (doc.get("items") or {}).values():
             ch = e.get("channel_id")
