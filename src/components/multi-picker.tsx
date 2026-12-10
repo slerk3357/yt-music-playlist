@@ -7,12 +7,14 @@ import { norm } from '../builder.ts';
 
 export type PickerOption = { value: number; label: string; note?: string };
 
-export function MultiPicker({ label, all, options, value, onChange }: {
+export function MultiPicker({ label, all, options, value, onChange, hint, verb = 'で絞り込む' }: {
   label: string; // 「再生リスト」など
   all: string; // 何も選ばないときの表示（「すべての再生リスト」）
   options: PickerOption[];
   value: number[];
   onChange: (v: number[]) => void;
+  hint?: (n: number) => string; // 下の案内（既定は絞り込みの説明）
+  verb?: string; // aria-label の「○○で絞り込む」の部分
 }) {
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState('');
@@ -49,7 +51,7 @@ export function MultiPicker({ label, all, options, value, onChange }: {
         type="button"
         onClick={() => setOpen((o) => !o)}
         aria-expanded={open}
-        aria-label={`${label}で絞り込む`}
+        aria-label={`${label}${verb}`}
         className="border-input dark:bg-input/30 flex h-9 w-full items-center gap-2 rounded-md border bg-transparent px-3 text-left text-sm shadow-xs"
       >
         <span className="text-muted-foreground shrink-0 text-xs">{label}</span>
@@ -87,7 +89,7 @@ export function MultiPicker({ label, all, options, value, onChange }: {
             {shown.length === 0 && <li className="text-muted-foreground px-2 py-3 text-center">見つかりません</li>}
           </ul>
           <div className="mt-2 flex items-center gap-2 border-t pt-2">
-            <span className="text-muted-foreground flex-1 text-xs">{value.length ? `${value.length} 件を選択（どれかに当てはまる曲）` : '選ばなければすべて'}</span>
+            <span className="text-muted-foreground flex-1 text-xs">{hint ? hint(value.length) : value.length ? `${value.length} 件を選択（どれかに当てはまる曲）` : '選ばなければすべて'}</span>
             <Button size="sm" variant="ghost" disabled={!value.length} onClick={() => onChange([])}>
               <X />クリア
             </Button>

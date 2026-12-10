@@ -8,6 +8,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../..
 import { SearchSelect } from '../../src/components/multi-picker';
 import { Switch } from '../../src/components/ui/switch';
 import { PageHeader, asOf } from '../../src/components/page-header';
+import { ShuffleToggle, useShuffle } from '../../src/components/shuffle';
 import { AppLink } from '../../src/components/app-link';
 import { VideoThumb } from '../../src/components/video-thumb';
 import { SkipNotice } from '../../src/components/skip-notice';
@@ -124,6 +125,7 @@ function ItemRow({ g, it, misc, dests, state, onChange, hidden }: {
 }
 
 function GroupCard({ g, misc, dests, hide }: { g: Group; misc: Props['misc']; dests: Dest[]; hide: boolean }) {
+  const [shuffle] = useShuffle('suggestions', false);
   const [states, setStates] = useState<Record<string, State>>(() =>
     Object.fromEntries(g.items.map((it) => [it.id, { action: it.action, label: it.label, fixed: it.fixed, dest: it.dest }])),
   );
@@ -151,10 +153,10 @@ function GroupCard({ g, misc, dests, hide }: { g: Group; misc: Props['misc']; de
               return (
                 <span key={o.music} className="flex max-w-full flex-wrap gap-2">
                   <Button asChild size="sm" className={WRAP}>
-                    <AppLink href={o.music}><ListMusic />まとめて YouTube Music で開く{range}</AppLink>
+                    <AppLink href={o.music} shuffle={shuffle}><ListMusic />まとめて YouTube Music で開く{range}</AppLink>
                   </Button>
                   <Button asChild size="sm" variant="outline" className={WRAP}>
-                    <AppLink href={o.youtube}><MonitorPlay />YouTube で開く{range}</AppLink>
+                    <AppLink href={o.youtube} shuffle={shuffle}><MonitorPlay />YouTube で開く{range}</AppLink>
                   </Button>
                 </span>
               );
@@ -189,6 +191,7 @@ export default function Suggestions({ generatedAt, total, canDecide, misc, skip,
       <PageHeader title="追加の提案">
         {total} 件{asOf(generatedAt)}。提案は提案先の再生リストごとに分かれています。
       </PageHeader>
+      <ShuffleToggle scope="suggestions" fallback={false} className="mb-4" />
       {canDecide ? (
         <Alert className="mb-4">
           <AlertDescription>

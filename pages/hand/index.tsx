@@ -8,6 +8,7 @@ import { Badge } from '../../src/components/ui/badge';
 import { Button } from '../../src/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../../src/components/ui/card';
 import { PageHeader, asOf } from '../../src/components/page-header';
+import { ShuffleToggle, useShuffle } from '../../src/components/shuffle';
 import { AppLink } from '../../src/components/app-link';
 import { SkipNotice } from '../../src/components/skip-notice';
 import type { Props } from './index.server';
@@ -71,6 +72,7 @@ function ItemRow({ g, it, canDecide, state, onChange }: {
 }
 
 function GroupCard({ g, canDecide }: { g: Group; canDecide: boolean }) {
+  const [shuffle] = useShuffle('hand', false);
   const [states, setStates] = useState<Record<string, State>>(() =>
     Object.fromEntries(g.items.map((it) => [it.id, { action: it.action, label: it.label, fixed: it.fixed }])),
   );
@@ -90,12 +92,12 @@ function GroupCard({ g, canDecide }: { g: Group; canDecide: boolean }) {
           <div key={o.music} className="flex flex-wrap items-center gap-2">
             <span className="w-28 text-sm font-medium">{o.from}〜{o.to}曲目</span>
             <Button asChild size="sm">
-              <AppLink href={o.music}>
+              <AppLink href={o.music} shuffle={shuffle}>
                 <ListMusic />YouTube Music で開く
               </AppLink>
             </Button>
             <Button asChild size="sm" variant="outline">
-              <AppLink href={o.youtube}>
+              <AppLink href={o.youtube} shuffle={shuffle}>
                 <MonitorPlay />YouTube で開く
               </AppLink>
             </Button>
@@ -131,6 +133,7 @@ export default function Hand({ generatedAt, total, canDecide, skip, groups }: Pr
         {total} 曲{asOf(generatedAt)}。その日の YouTube API の使用量（クォータ）が足りなかったため、システムが入れる代わりに、まとめて保存してほしい曲です。
         「書き込み待ち」の曲は、システムが入れる予定だったのに入れられなかった曲です。待てば次の同期以降にシステムが入れますが、先に手動で入れてもかまいません。
       </PageHeader>
+      <ShuffleToggle scope="hand" fallback={false} className="mb-4" />
       <Card className="mb-4">
         <CardContent>
           <ol className="list-decimal space-y-1 pl-5 text-sm">

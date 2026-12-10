@@ -242,7 +242,7 @@ export async function makeRoute(c) {
   return target ? redirect(target) : fallbackPage(c, q, ids);
 }
 
-/** GET /api/catalog 「再生リスト」画面で検索する、管理している曲の一覧 */
+/** GET /api/catalog 「作成」画面で検索する、管理している曲の一覧 */
 export function catalogRoute(c) {
   const { catalog } = c.get("data");
   // 中身はデプロイごとに変わるので、ブラウザには覚えさせない（ログインした人だけのデータなので private）

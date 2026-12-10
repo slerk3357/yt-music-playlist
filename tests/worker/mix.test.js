@@ -917,7 +917,7 @@ test("記録の名前（開こうとしたもの）", async () => {
   const { failureLabel } = await import("../../src/temp-failures.ts");
   assert.equal(failureLabel("/random?n=2"), "ランダムなミックス");
   assert.equal(failureLabel("/top/%E6%98%9F"), "お気に入り「星」");
-  assert.equal(failureLabel("/make?to=music&v=a,b"), "再生リスト画面で選んだ曲");
+  assert.equal(failureLabel("/make?to=music&v=a,b"), "作成画面で選んだ曲");
 });
 
 

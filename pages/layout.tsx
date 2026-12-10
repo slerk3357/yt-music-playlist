@@ -10,7 +10,7 @@ import '../src/styles.css';
 
 const NAV = [
   { href: '/', label: 'トップ' },
-  { href: '/builder', label: '再生リスト' },
+  { href: '/builder', label: '作成' },
   { href: '/suggestions', label: '追加の提案' },
   { href: '/hand', label: '手動で追加' },
   { href: '/cleanup', label: '整理' },

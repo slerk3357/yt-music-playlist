@@ -1,5 +1,6 @@
 // 整理リスト：元の再生リストから手で消してほしい曲（このシステムは動画を消さないため）
 import { ExternalLink, ListMusic, MonitorPlay } from 'lucide-react';
+import { ShuffleToggle, useShuffle } from '../src/components/shuffle';
 import { AppLink } from '../src/components/app-link';
 import { Badge } from '../src/components/ui/badge';
 import { Button } from '../src/components/ui/button';
@@ -8,11 +9,13 @@ import { PageHeader, asOf } from '../src/components/page-header';
 import type { Props } from './cleanup.server';
 
 export default function Cleanup({ generatedAt, total, groups }: Props) {
+  const [shuffle] = useShuffle('cleanup', false);
   return (
     <>
       <PageHeader title="整理リスト">
         {total} 曲{asOf(generatedAt)}。昇格や仕分けで別の再生リストに入ったため、元の再生リストから消してほしい曲です。このシステムは曲を消さないので、YouTube で消してください。
       </PageHeader>
+      <ShuffleToggle scope="cleanup" fallback={false} className="mb-4" />
       <Card className="mb-6">
         <CardContent>
           <ol className="list-decimal space-y-1 pl-5 text-sm">
@@ -42,12 +45,12 @@ export default function Cleanup({ generatedAt, total, groups }: Props) {
                         一時リストで確かめる{g.opens.length > 1 ? `（${o.from}〜${o.to}曲目）` : ''}
                       </span>
                       <Button asChild size="sm" variant="outline">
-                        <AppLink href={o.youtube}>
+                        <AppLink href={o.youtube} shuffle={shuffle}>
                           <MonitorPlay />YouTube
                         </AppLink>
                       </Button>
                       <Button asChild size="sm" variant="outline">
-                        <AppLink href={o.music}>
+                        <AppLink href={o.music} shuffle={shuffle}>
                           <ListMusic />Music
                         </AppLink>
                       </Button>

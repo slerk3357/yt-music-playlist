@@ -1,4 +1,4 @@
-// 「再生リスト」画面の検索と並べ替え（React に依存しない部分。テストでも使う）
+// 「作成」画面の検索と並べ替え（React に依存しない部分。テストでも使う）
 import type { Catalog, CatalogVideo } from './views.ts';
 
 export const MAX_SELECTED = 50; // watch_videos に渡せる上限

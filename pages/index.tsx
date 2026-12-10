@@ -9,13 +9,15 @@ import { Button } from '../src/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../src/components/ui/card';
 import { PageHeader, asOf } from '../src/components/page-header';
 import { useState } from 'react';
-import { CombosEditor } from '../src/components/combos';
+import { MixlistsEditor } from '../src/components/mixlists';
+import { ShuffleToggle, useShuffle } from '../src/components/shuffle';
 import { SkipNotice } from '../src/components/skip-notice';
 import type { Props } from './index.server';
 
 // ミックスは YouTube Music か YouTube へリダイレクトするので、画面遷移ではなく普通のリンクで開く
 function MixLink({ href, icon, label, note }: { href: string; icon: ReactNode; label: string; note?: string }) {
   const join = href.includes('?') ? '&' : '?';
+  const [shuffle] = useShuffle('mix', true);
   return (
     <div className="flex items-center gap-3 rounded-lg border px-4 py-3">
       <span className="bg-secondary text-secondary-foreground flex size-9 shrink-0 items-center justify-center rounded-md">{icon}</span>
@@ -25,12 +27,12 @@ function MixLink({ href, icon, label, note }: { href: string; icon: ReactNode; l
       </span>
       <span className="flex shrink-0 flex-col gap-1.5 sm:flex-row">
         <Button asChild size="sm">
-          <AppLink href={href} aria-label={`${label} を YouTube Music で開く`}>
+          <AppLink href={href} shuffle={shuffle} aria-label={`${label} を YouTube Music で開く`}>
             <ListMusic />Music
           </AppLink>
         </Button>
         <Button asChild size="sm" variant="outline">
-          <AppLink href={`${href}${join}to=youtube`} aria-label={`${label} を YouTube で開く`}>
+          <AppLink href={`${href}${join}to=youtube`} shuffle={shuffle} aria-label={`${label} を YouTube で開く`}>
             <MonitorPlay />YouTube
           </AppLink>
         </Button>
@@ -51,8 +53,8 @@ function ManageLink({ href, icon, label, count, unit }: { href: string; icon: Re
   );
 }
 
-export default function Menu({ generatedAt, playlists, videos, tops, combos, counts, skip }: Props) {
-  const [editingCombos, setEditingCombos] = useState(false);
+export default function Menu({ generatedAt, playlists, videos, tops, mixlists, counts, skip }: Props) {
+  const [editing, setEditing] = useState(false);
   return (
     <>
       <PageHeader title="オリジナルミックス">
@@ -90,6 +92,7 @@ export default function Menu({ generatedAt, playlists, videos, tops, combos, cou
       </div>
 
       <section className="mt-6 space-y-2">
+        <ShuffleToggle scope="mix" fallback={true} className="mb-1" />
         <MixLink href="/random" icon={<Shuffle className="size-5" />} label="完全ランダム" />
         <MixLink href="/playlists?k=3" icon={<ListMusic className="size-5" />} label="ランダム再生リスト" note="3つの再生リストから" />
         <Link
@@ -99,36 +102,38 @@ export default function Menu({ generatedAt, playlists, videos, tops, combos, cou
           <span className="bg-secondary text-secondary-foreground flex size-9 items-center justify-center rounded-md">
             <ListChecks className="size-5" />
           </span>
-          <span className="flex-1 font-medium">再生リスト（曲を選んで一時リストを作る）</span>
-          <span className="text-muted-foreground text-xs">曲を検索して選ぶ</span>
+          <span className="min-w-0 flex-1">
+            <span className="block font-medium">作成</span>
+            <span className="text-muted-foreground block text-xs">オリジナルミックスリストを作る（再生リスト・チャンネル・曲を選ぶ）</span>
+          </span>
         </Link>
       </section>
 
       <section className="mt-8">
         <div className="mb-2 flex items-center gap-2">
-          <h2 className="text-muted-foreground flex-1 text-sm font-semibold">お気に入りの再生リストの組み合わせ</h2>
-          {combos.length > 0 && !editingCombos && (
-            <Button size="sm" variant="ghost" className="h-7" onClick={() => setEditingCombos(true)}>
+          <h2 className="text-muted-foreground flex-1 text-sm font-semibold">オリジナルミックスリスト</h2>
+          {mixlists.length > 0 && !editing && (
+            <Button size="sm" variant="ghost" className="h-7" onClick={() => setEditing(true)}>
               <Pencil />並べ替え・名前の変更
             </Button>
           )}
         </div>
         <div className="space-y-2">
-          {editingCombos ? (
-            <CombosEditor combos={combos} onDone={() => window.location.reload()} />
-          ) : combos.length ? (
-            combos.map((g) => (
+          {editing ? (
+            <MixlistsEditor mixlists={mixlists} onDone={() => window.location.reload()} />
+          ) : mixlists.length ? (
+            mixlists.map((g) => (
               <MixLink
                 key={g.href}
                 href={g.href}
                 icon={<Layers className="size-5" />}
                 label={g.name}
-                note={`${g.playlists.join('、')}${g.pending ? '（未同期）' : ''}`}
+                note={`${g.summary}${g.playlists.length ? `（${g.playlists.join('、')}）` : ''}${g.pending ? '・未同期' : ''}`}
               />
             ))
           ) : (
             <p className="text-muted-foreground text-sm">
-              なし（「<Link href="/builder" className="underline underline-offset-4">再生リスト</Link>」で再生リストを選んで「お気に入り」から保存できます）
+              なし（「<Link href="/builder" className="underline underline-offset-4">作成</Link>」で条件を決めて、名前を付けて保存できます）
             </p>
           )}
         </div>

@@ -61,7 +61,7 @@ export type MixIndex = {
 };
 
 /**
- * 「再生リスト」画面で検索・並べ替える曲の一覧（GET /api/catalog）。p は playlists の番号、c は channels の番号、
+ * 「作成」画面で検索・並べ替える曲の一覧（GET /api/catalog）。p は playlists の番号、c は channels の番号、
  * a は p と同じ順の、その再生リストに入れた日（YYYY-MM-DD。分からなければ ""）、d は公開日、n は再生回数（分からなければなし）
  */
 export type CatalogVideo = { id: string; t: string; c: number; p: number[]; a: string[]; d?: string; n?: number };

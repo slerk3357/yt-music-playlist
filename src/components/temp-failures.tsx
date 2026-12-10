@@ -1,5 +1,5 @@
 // YouTube が一時リストの作成に応じず、YouTube Music 用のリンクを作れなかった記録（このブラウザの localStorage）。
-// 記録するのは、一時リストを作れなかったときの画面（src/app.js の fallbackPage）と、「再生リスト」画面の「リンクを作る」。
+// 記録するのは、一時リストを作れなかったときの画面（src/app.js の fallbackPage）と、「作成」画面の「リンクを作る」。
 // すべての画面の上にお知らせとして出し、消すまで残す
 import { AlertTriangle, RotateCw, Trash2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
