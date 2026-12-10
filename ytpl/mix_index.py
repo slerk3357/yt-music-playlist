@@ -4,7 +4,8 @@ Cloudflare Worker（ミックスAPI）がこのファイルを非公開リポジ
 対象は config.yaml で管理している再生リストのうち、「未仕分け」と ignore_playlists を除いたもの。
 動画は台帳で present（入っていて、削除・非公開でない）のものだけ。
 videos には、Worker の「再生リスト」画面で検索・並べ替えるための情報を入れる
-（動画ID → {t: 曲名, c: チャンネル名, d: 公開日, n: 再生回数}）。
+（動画ID → {t: 曲名, c: チャンネル名, ci: チャンネルID, d: 公開日, n: 再生回数}）。
+mixlists は config.yaml の mixlists（オリジナルミックスリスト）を ID だけにしたもの。
 playlists[].added は、videos と同じ順の「再生リストに入れた日」（YYYY-MM-DD。分からなければ台帳に載った日）。
 """
 from __future__ import annotations
@@ -39,6 +40,8 @@ def build(cfg: Config, ledger: Ledger, generated_at: str, views=None, catalog=No
                 v["t"] = e["title"]
             if e.get("channel_title") and "c" not in v:
                 v["c"] = e["channel_title"]
+            if e.get("channel_id") and "ci" not in v:
+                v["ci"] = e["channel_id"]
             pub = e.get("published_at") or ((catalog.get(e["video_id"]) or {}).get("published_at") if catalog else None)
             if pub and "d" not in v:
                 v["d"] = pub[:10]
@@ -60,15 +63,11 @@ def build(cfg: Config, ledger: Ledger, generated_at: str, views=None, catalog=No
                [sp.get("playlist") for sp in e.get("specials") or []]
         pids = [r["id"] for r in refs if isinstance(r, dict) and r.get("id") in included]
         groups.append({"name": e["name"], "playlists": list(dict.fromkeys(pids))})
-    # 再生リストの組み合わせ（config.yaml の playlist_mixes。「再生リスト」画面の「お気に入り」で保存したもの）
-    combos = []
-    for m in cfg.list("playlist_mixes"):
-        if not isinstance(m, dict) or not m.get("name"):
-            continue
-        pids = [p["id"] for p in m.get("playlists") or [] if isinstance(p, dict) and p.get("id") in included]
-        combos.append({"name": str(m["name"]), "playlists": list(dict.fromkeys(pids))})
+    # オリジナルミックスリスト（config.yaml の mixlists。「作成」画面で保存したもの）
+    from . import mixlists
+    mls = mixlists.export(cfg, included)
     return {"version": 1, "generated_at": generated_at, "playlists": playlists, "top_favorites": groups,
-            "combos": combos, "videos": dict(sorted(videos.items()))}
+            "mixlists": mls, "videos": dict(sorted(videos.items()))}
 
 
 def write(path: Path, index: dict) -> None:
@@ -81,8 +80,8 @@ def write(path: Path, index: dict) -> None:
     lines += ["  ],", '  "top_favorites": [']
     gs = [json.dumps(g, ensure_ascii=False, separators=(",", ":")) for g in index["top_favorites"]]
     lines += [f"    {g}{',' if n < len(gs) - 1 else ''}" for n, g in enumerate(gs)]
-    lines += ["  ],", '  "combos": [']
-    cs = [json.dumps(g, ensure_ascii=False, separators=(",", ":")) for g in index.get("combos", [])]
+    lines += ["  ],", '  "mixlists": [']
+    cs = [json.dumps(g, ensure_ascii=False, separators=(",", ":")) for g in index.get("mixlists", [])]
     lines += [f"    {g}{',' if n < len(cs) - 1 else ''}" for n, g in enumerate(cs)]
     lines += ["  ],", '  "videos": {']
     vs = [f"{json.dumps(k)}:{json.dumps(v, ensure_ascii=False, separators=(',', ':'))}" for k, v in index.get("videos", {}).items()]

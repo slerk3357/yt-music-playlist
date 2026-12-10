@@ -477,22 +477,8 @@ def validate(cfg: Config) -> list[str]:
         check_channels(s.get("official_channels"), f"{w}.official_channels")
         str_list(s.get("original_artists"), f"{w}.original_artists")
         str_list(s.get("ignore_words"), f"{w}.ignore_words")
-    combo_names = []
-    for i, m in enumerate(cfg.list("playlist_mixes")):
-        w = f"playlist_mixes[{i}]「{m.get('name') if isinstance(m, dict) else m}」"
-        if not isinstance(m, dict) or not str(m.get("name") or "").strip():
-            errors.append(f"{w}: name がありません")
-            continue
-        combo_names.append(m["name"])
-        pls = m.get("playlists")
-        if not isinstance(pls, list) or not pls:
-            errors.append(f"{w}: playlists（再生リストの id）がありません")
-            continue
-        for k, p in enumerate(pls):
-            if not isinstance(p, dict) or not p.get("id"):
-                errors.append(f"{w}.playlists[{k}]: id がありません")
-    for n in sorted({n for n in combo_names if combo_names.count(n) > 1}):
-        errors.append(f"playlist_mixes の name「{n}」が重複しています")
+    from . import mixlists
+    errors += mixlists.validate(cfg)
     return errors
 
 

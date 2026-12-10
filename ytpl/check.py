@@ -86,6 +86,9 @@ def check(path: str | Path, label: str | None = None, fix: bool = False) -> int:
         for f in rules.unlisted_channels(cfg, Ledger(led_dir).docs).values():
             warns.append(f"監視対象でも ignore_channels でもないチャンネル: {f.get('name')}（{f['id']}）: {f['where']}"
                          "（次の同期で ignore_channels に「# 要確認」付きで追加されます）")
+    if cfg.raw.get("playlist_mixes") is not None:
+        warns.append("playlist_mixes は mixlists（オリジナルミックスリスト）に変わりました"
+                     "（python -m ytpl.migrate で移せます。次の同期でも移ります）")
     if not fix and not fmt.is_formatted(path):
         warns.append("整形されていません（python -m ytpl.check --fix で、クオート・インデント・"
                      "チャンネル項目の並び順を整えられます）")

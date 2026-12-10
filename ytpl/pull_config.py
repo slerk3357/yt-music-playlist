@@ -196,43 +196,6 @@ def add_unknown_to_ignore(cfg: Config, playlists: list[dict], today: str | None 
     return new
 
 
-def save_playlist_mix(cfg: Config, name: str, playlists: list[tuple[str, str]] | None, dry_run: bool = False) -> str:
-    """再生リストの組み合わせ（playlist_mixes）を保存・上書きする。playlists が None なら消す。
-    playlists は [(ID, 名前)]。"saved" / "updated" / "deleted" / "missing"（消す対象がない）を返す。"""
-    from .store import _plain_tree
-    seq = cfg.doc.get("playlist_mixes")
-    if not isinstance(seq, CommentedSeq):
-        seq = CommentedSeq(list(seq or []))
-        if not dry_run and playlists is not None:
-            cfg.doc["playlist_mixes"] = seq
-    idx = next((i for i, m in enumerate(seq) if isinstance(m, dict) and str(m.get("name")) == name), None)
-    if playlists is None:
-        if idx is None:
-            return "missing"
-        if not dry_run:
-            del seq[idx]
-            cfg.raw = _plain_tree(cfg.doc)
-            cfg.dirty = True
-        return "deleted"
-    node = CommentedMap()
-    node["name"] = dq(name)
-    pls = CommentedSeq()
-    for pid, pname in playlists:
-        p = CommentedMap()
-        p["id"] = dq(pid)
-        p["name"] = dq(pname)
-        pls.append(p)
-    node["playlists"] = pls
-    if not dry_run:
-        if idx is None:
-            seq.append(node)
-        else:
-            seq[idx] = node
-        cfg.raw = _plain_tree(cfg.doc)
-        cfg.dirty = True
-    return "saved" if idx is None else "updated"
-
-
 def reject_promotion(cfg: Config, name: str, dry_run: bool = False) -> dict | None:
     """昇格を却下する：songs から昇格した曲（promoted_at のあるもの）を外し、promotion.ignore に曲名を足す。
     外した曲の {name, playlist: {id, name}} を返す（見つからなければ None。そのときも ignore には足す）。
@@ -508,39 +471,6 @@ def playlist_to_song(cfg: Config, playlist_id: str, song_name: str, *, dry_run: 
     songs.append(node)
     _mark_dirty(cfg)
     return f"お気に入りの曲「{song_name}」"
-
-
-def rename_playlist_mix(cfg: Config, old: str, new: str, dry_run: bool = False) -> str:
-    """再生リストの組み合わせの名前を変える。"renamed" / "missing" / "duplicate"。"""
-    seq = cfg.doc.get("playlist_mixes") or []
-    names = [str(m.get("name")) for m in seq if isinstance(m, dict)]
-    if old not in names:
-        return "missing"
-    if new in names and new != old:
-        return "duplicate"
-    if not dry_run:
-        for m in seq:
-            if isinstance(m, dict) and str(m.get("name")) == old:
-                m["name"] = dq(new)
-        _mark_dirty(cfg)
-    return "renamed"
-
-
-def order_playlist_mixes(cfg: Config, names: list[str], dry_run: bool = False) -> str:
-    """再生リストの組み合わせを names の順に並べる（names にないものは、元の順で後ろに）。"ordered" / "unchanged"。"""
-    seq = cfg.doc.get("playlist_mixes")
-    if not isinstance(seq, CommentedSeq) or not seq:
-        return "unchanged"
-    rank = {n: k for k, n in enumerate(names)}
-    items = list(seq)
-    new = sorted(items, key=lambda m: (rank.get(str(m.get("name")) if isinstance(m, dict) else None, len(rank)),
-                                      items.index(m)))
-    if [id(m) for m in new] == [id(m) for m in items]:
-        return "unchanged"
-    if not dry_run:
-        seq[:] = new
-        _mark_dirty(cfg)
-    return "ordered"
 
 
 def _mark_dirty(cfg: Config) -> None:

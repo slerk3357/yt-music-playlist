@@ -519,7 +519,8 @@ def test_mix_index(tmp_path):
     top = idx["top_favorites"][0]
     assert top["name"] == "アリス" and top["playlists"] == ["PLalice", "PLaliceOther"]
     # 「再生リスト」画面で検索・並べ替えるための曲名・チャンネル名・公開日・再生回数（ミックスに使う曲だけ）
-    assert idx["videos"]["a1"] == {"t": "『オリジナル曲』アリス MV", "c": A, "d": "2026-01-01", "n": 100}
+    assert idx["videos"]["a1"] == {"t": "『オリジナル曲』アリス MV", "c": A, "ci": "UCalice00000000000000000",
+                                     "d": "2026-01-01", "n": 100}
     # 再生リストに入れた日（videos と同じ順）
     assert len(by_name["アリスチャンネル"]["added"]) == 2 and all(len(d) == 10 for d in by_name["アリスチャンネル"]["added"])
     views = load_yaml(tmp_path / "data/views.yaml")["videos"]
@@ -1426,32 +1427,105 @@ def test_once_a_day(tmp_path, monkeypatch, capsys):
     assert "何もしません" in capsys.readouterr().out
 
 
-def test_playlist_mixes_from_worker(tmp_path):
-    """「再生リスト」画面の「お気に入り」：再生リストの組み合わせを config.yaml の playlist_mixes に書き、ミックスの索引に出す。"""
+def test_mixlists_from_worker(tmp_path):
+    """「作成」画面で保存したオリジナルミックスリストを config.yaml の mixlists に書き、ミックスの索引に出す。"""
     import json
     yt = setup(tmp_path)
     run(yt=yt, now=day(1, 10), remote=None, **kw(tmp_path))
-    remote = FakeRemote([{**D_("combo:save", "作業用", "save"), "dest": "PLmisc,PLbob,PLnotmine"}])
+    definition = {"count": 30,
+                  "playlists": {"items": ["PLmisc", "PLbob", "PLnotmine"], "pick": 1},
+                  "channels": {"items": [{"id": "UCx", "name": "チャンネルX"}]},
+                  "songs": [{"id": "s1", "title": "曲1"}],
+                  "required": {"items": [{"id": "r1", "title": "必須1"}, {"id": "r2", "title": "必須2"}], "pick": 1}}
+    remote = FakeRemote([{**D_("mixlist:save", "作業用", "save"), "dest": json.dumps(definition)}])
     text = run(yt=yt, now=day(1, 11), remote=remote, **kw(tmp_path))
     assert "保存: 作業用" in text
     assert remote.acks[-1][0]["result"] == "saved"
     cfg = Config(tmp_path / "config.yaml")
-    assert cfg.raw["playlist_mixes"] == [{"name": "作業用", "playlists": [
-        {"id": "PLmisc", "name": "その他の曲"}, {"id": "PLbob", "name": "ボブチャンネル"}]}]
+    assert cfg.raw["mixlists"] == [{
+        "name": "作業用", "count": 30,
+        "playlists": {"pick": 1, "items": [{"id": "PLmisc", "name": "その他の曲"}, {"id": "PLbob", "name": "ボブチャンネル"}]},
+        "channels": {"items": [{"id": "UCx", "name": "チャンネルX"}]},
+        "songs": [{"id": "s1", "title": "曲1"}],
+        "required": {"pick": 1, "items": [{"id": "r1", "title": "必須1"}, {"id": "r2", "title": "必須2"}]}}]
     assert not rules.validate(cfg)
-    assert '  - name: "作業用"' in (tmp_path / "config.yaml").read_text(encoding="utf-8")
+    from ytpl import fmt
+    assert fmt.is_formatted(tmp_path / "config.yaml")
     idx = json.loads((tmp_path / "data/mix/index.json").read_text(encoding="utf-8"))
-    assert idx["combos"] == [{"name": "作業用", "playlists": ["PLmisc", "PLbob"]}]
-    # 上書き
-    remote = FakeRemote([{**D_("combo:save", "作業用", "save", at="2026-01-12T00:00:00Z"), "dest": "PLbob"}])
+    assert idx["mixlists"] == [{"name": "作業用", "count": 30, "playlists": {"items": ["PLmisc", "PLbob"], "pick": 1},
+                                "channels": {"items": ["UCx"]}, "songs": ["s1"],
+                                "required": {"items": ["r1", "r2"], "pick": 1}}]
+    # 上書き（条件の無いものは保存しない）
+    remote = FakeRemote([{**D_("mixlist:save", "作業用", "save", at="2026-01-12T00:00:00Z"),
+                          "dest": json.dumps({"songs": [{"id": "s2", "title": "曲2"}]})},
+                         {**D_("mixlist:save", "空", "save", at="2026-01-12T00:00:01Z"), "dest": json.dumps({})}])
     run(yt=yt, now=day(1, 12), remote=remote, **kw(tmp_path))
-    assert remote.acks[-1][0]["result"] == "updated"
-    assert [p["id"] for p in Config(tmp_path / "config.yaml").raw["playlist_mixes"][0]["playlists"]] == ["PLbob"]
+    assert [a["result"] for a in remote.acks[-1]] == ["updated", "invalid"]
+    assert Config(tmp_path / "config.yaml").raw["mixlists"] == [{"name": "作業用", "songs": [{"id": "s2", "title": "曲2"}]}]
     # 削除
-    remote = FakeRemote([D_("combo:save", "作業用", "delete", at="2026-01-13T00:00:00Z")])
+    remote = FakeRemote([D_("mixlist:save", "作業用", "delete", at="2026-01-13T00:00:00Z")])
     run(yt=yt, now=day(1, 13), remote=remote, **kw(tmp_path))
     assert remote.acks[-1][0]["result"] == "deleted"
-    assert not Config(tmp_path / "config.yaml").raw.get("playlist_mixes")
+    assert not Config(tmp_path / "config.yaml").raw.get("mixlists")
+
+
+def test_legacy_combo_records_become_mixlists(tmp_path):
+    """以前の「再生リストの組み合わせ」の記録（combo:save / combo:order）も mixlists に書く。"""
+    import json
+    yt = setup(tmp_path)
+    run(yt=yt, now=day(1, 10), remote=None, **kw(tmp_path))
+    remote = FakeRemote([{**D_("combo:save", "A", "save", at="2026-01-11T00:00:01Z"), "dest": "PLmisc,PLnotmine"},
+                         {**D_("combo:save", "B", "save", at="2026-01-11T00:00:02Z"), "dest": "PLbob"}])
+    run(yt=yt, now=day(1, 11), remote=remote, **kw(tmp_path))
+    assert Config(tmp_path / "config.yaml").raw["mixlists"][0] == {
+        "name": "A", "playlists": {"items": [{"id": "PLmisc", "name": "その他の曲"}]}}
+    remote = FakeRemote([{**D_("mixlist:save", "A", "rename", at="2026-01-12T00:00:01Z"), "dest_name": "朝"},
+                         {**D_("combo:order", "all", "order", at="2026-01-12T00:00:02Z"), "dest": json.dumps(["B", "朝"])}])
+    text = run(yt=yt, now=day(1, 12), remote=remote, **kw(tmp_path))
+    assert "名前の変更: A → 朝" in text and "並べ替え: B、朝" in text
+    assert [m["name"] for m in Config(tmp_path / "config.yaml").raw["mixlists"]] == ["B", "朝"]
+    idx = json.loads((tmp_path / "data/mix/index.json").read_text(encoding="utf-8"))
+    assert [c["name"] for c in idx["mixlists"]] == ["B", "朝"]
+
+
+def test_migrate_playlist_mixes(tmp_path):
+    """playlist_mixes（以前の書き方）は python -m ytpl.migrate でも、毎日の同期でも mixlists に移る。"""
+    from ytpl import migrate
+    yt = setup(tmp_path)
+    run(yt=yt, now=day(1, 10), remote=None, **kw(tmp_path))
+    path = tmp_path / "config.yaml"
+    legacy = path.read_text(encoding="utf-8") + (
+        'playlist_mixes:\n  - name: "作業用"\n    playlists:\n      - id: "PLmisc"\n        name: "その他の曲"\n'
+        '      - {id: "PLbob", name: "ボブチャンネル"}\n')
+    path.write_text(legacy, encoding="utf-8")
+    assert migrate.main(["--config", str(path), "--dry-run"]) == 0
+    assert "playlist_mixes" in path.read_text(encoding="utf-8")
+    assert migrate.main(["--config", str(path)]) == 0
+    cfg = Config(path)
+    assert "playlist_mixes" not in cfg.raw
+    assert cfg.raw["mixlists"] == [{"name": "作業用", "playlists": {"items": [
+        {"id": "PLmisc", "name": "その他の曲"}, {"id": "PLbob", "name": "ボブチャンネル"}]}}]
+    assert not rules.validate(cfg)
+    # 同期でも移る
+    path.write_text(legacy, encoding="utf-8")
+    text = run(yt=yt, now=day(1, 11), remote=None, **kw(tmp_path))
+    assert "playlist_mixes を mixlists" in text
+    assert [m["name"] for m in Config(path).raw["mixlists"]] == ["作業用"]
+
+
+def test_mixlists_validation(tmp_path):
+    from ytpl import mixlists
+    path = tmp_path / "c.yaml"
+    path.write_text(
+        'mixlists:\n'
+        '  - name: "a"\n    count: 51\n    playlists: {pick: 2, items: [{id: "P1", name: "1"}, {id: "P2", name: "2"}]}\n'
+        '  - name: "a"\n'
+        '  - name: "b"\n    count: 2\n    required: {items: [{id: "v1", title: "1"}, {id: "v2", title: "2"}, {id: "v3", title: "3"}]}\n'
+        '  - name: "c"\n    required: {pick: 2, items: [{id: "v1", title: "1"}, {id: "v2", title: "2"}, {id: "v3", title: "3"}]}\n',
+        encoding="utf-8")
+    errs = "\n".join(mixlists.validate(Config(path)))
+    assert "a」.count" in errs and "playlists.pick" in errs and "いずれか1つ" in errs and "count（2）より多い" in errs
+    assert "「a」が重複" in errs and "「c」" not in errs
 
 
 def test_playlist_review_from_worker(tmp_path):
@@ -1483,22 +1557,6 @@ def test_playlist_review_from_worker(tmp_path):
     assert remote.acks[-1][0]["result"] == "invalid"
 
 
-def test_playlist_mix_rename_and_order(tmp_path):
-    import json
-    yt = setup(tmp_path)
-    run(yt=yt, now=day(1, 10), remote=None, **kw(tmp_path))
-    remote = FakeRemote([{**D_("combo:save", "A", "save", at="2026-01-11T00:00:01Z"), "dest": "PLmisc"},
-                         {**D_("combo:save", "B", "save", at="2026-01-11T00:00:02Z"), "dest": "PLbob"}])
-    run(yt=yt, now=day(1, 11), remote=remote, **kw(tmp_path))
-    remote = FakeRemote([{**D_("combo:save", "A", "rename", at="2026-01-12T00:00:01Z"), "dest_name": "朝"},
-                         {**D_("combo:order", "all", "order", at="2026-01-12T00:00:02Z"), "dest": json.dumps(["B", "朝"])}])
-    text = run(yt=yt, now=day(1, 12), remote=remote, **kw(tmp_path))
-    assert "名前の変更: A → 朝" in text and "並べ替え: B、朝" in text
-    assert [m["name"] for m in Config(tmp_path / "config.yaml").raw["playlist_mixes"]] == ["B", "朝"]
-    idx = json.loads((tmp_path / "data/mix/index.json").read_text(encoding="utf-8"))
-    assert [c["name"] for c in idx["combos"]] == ["B", "朝"]
-
-
 def test_review_channel_without_reason_is_dropped(tmp_path):
     """要確認のチャンネルは、理由の曲が管理している再生リストから1つもなくなったら、要確認からも ignore_channels からも外す。
     確認済み（「# 要確認」のない）ものは残す。"""
@@ -1523,3 +1581,16 @@ def test_review_channel_without_reason_is_dropped(tmp_path):
     assert not any(it["id"] == X for it in review)
     text = run(yt=yt, now=day(1, 13), remote=None, **kw(tmp_path))   # 理由がないので、また足すこともない
     assert X not in cfg_path.read_text(encoding="utf-8") and "ignore_channels に追加したチャンネル" not in text
+
+
+def test_sync_formats_config_like_check_fix(tmp_path):
+    """毎日の同期でも ytpl.check --fix と同じ整形をする。"""
+    from ytpl import fmt
+    yt = setup(tmp_path)
+    cfg_path = tmp_path / "config.yaml"
+    cfg_path.write_text(cfg_path.read_text(encoding="utf-8") + 'ignore_video_ids:\n      - "x1"\n', encoding="utf-8")
+    assert not fmt.is_formatted(cfg_path)                  # インデントがそろっていない
+    text = run(yt=yt, now=day(1, 10), remote=None, **kw(tmp_path))
+    assert fmt.is_formatted(cfg_path) and '      - "x1"' not in cfg_path.read_text(encoding="utf-8")
+    run(yt=yt, now=day(1, 11), remote=None, **kw(tmp_path))
+    assert fmt.is_formatted(cfg_path)

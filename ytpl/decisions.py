@@ -35,11 +35,13 @@ ADD_ACTIONS = ("add", "misc", "other")
 CHANNEL_TARGET = "channel:review"
 # 昇格の承認・却下（Worker の「昇格」画面）。video = 昇格した曲の名前（songs の name）、action approve / reject
 PROMOTION_TARGET = "promotion:review"
-# 再生リストの組み合わせ（「再生リスト」画面の「お気に入り」）。video = 組み合わせの名前、action save / delete、
-# dest = 再生リストの ID をカンマでつないだもの（save のとき）。同期が config.yaml の playlist_mixes に書く
+# オリジナルミックスリスト（「作成」画面で保存）。video = 名前、action save / delete / rename、
+# dest = 定義の JSON（save のとき。mixlists.definition_of）、dest_name = 新しい名前（rename のとき）。同期が config.yaml の mixlists に書く
+MIXLIST_TARGET = "mixlist:save"
+# 並べ替えは target mixlist:order、video "all"、dest = 名前の並び（JSON の配列）
+MIXLIST_ORDER_TARGET = "mixlist:order"
+# 以前の「再生リストの組み合わせ」の記録（dest = 再生リストの ID をカンマでつないだもの）。同期が mixlists に読み替える
 COMBO_TARGET = "combo:save"
-# 組み合わせの名前の変更は action rename（dest_name = 新しい名前）。並べ替えは target combo:order、video "all"、
-# dest = 名前の並び（JSON の配列）
 COMBO_ORDER_TARGET = "combo:order"
 # 要確認の管理外の再生リスト（ignore_playlists の「# 要確認」）。video = 再生リストID、action keep（管理外のまま確認済み）/
 # song（お気に入りの曲の再生リストにする。dest_name = 曲名）
@@ -188,11 +190,12 @@ class Decisions:
         return [r for r in self.records.values()
                 if r.get("target") == PROMOTION_TARGET and r.get("action") == "reject" and not r.get("applied_at")]
 
-    def pending_combos(self) -> list[dict]:
-        """まだ反映していない、再生リストの組み合わせの保存・削除・名前の変更・並べ替え（決めた順）。"""
+    def pending_mixlists(self) -> list[dict]:
+        """まだ反映していない、オリジナルミックスリストの保存・削除・名前の変更・並べ替え（決めた順）。
+        以前の「再生リストの組み合わせ」の記録（combo:save / combo:order）も含む。"""
         return sorted((r for r in self.records.values() if not r.get("applied_at") and (
-                       (r.get("target") == COMBO_TARGET and r.get("action") in ("save", "delete", "rename"))
-                       or (r.get("target") == COMBO_ORDER_TARGET and r.get("action") == "order"))),
+                       (r.get("target") in (MIXLIST_TARGET, COMBO_TARGET) and r.get("action") in ("save", "delete", "rename"))
+                       or (r.get("target") in (MIXLIST_ORDER_TARGET, COMBO_ORDER_TARGET) and r.get("action") == "order"))),
                       key=lambda r: r.get("decided_at") or "")
 
     def pending_playlist_reviews(self) -> list[dict]:

@@ -18,7 +18,7 @@ from . import rules
 from .api import COST, ApiError, QuotaExceeded, YouTube, uploads_playlist_id
 from .skipped import Skipped
 from .views import Views
-from .decisions import Decisions, Remote, RemoteError
+from .decisions import COMBO_TARGET, Decisions, Remote, RemoteError
 from .store import EXTERNAL, Catalog, Config, Ledger, _plain, dump_yaml, load_yaml
 
 JST = timezone(timedelta(hours=9))
@@ -591,11 +591,19 @@ def run(config_path="config.yaml", data_dir="data", report_dir="reports",
                   f"- APIクォータ使用量（推定）: {yt.used} / {cfg.budget}\n"
                   f"- 監視チャンネル数: {len(roles)} / 曲として扱う動画数: {n_videos}\n"
                   f"- 新着: {len(set(new_ids))} 件 / 未仕分けへ: {len(unsorted_add)} 件")
+        if not dry_run:
+            cfg.save()
+            # ytpl.check --fix と同じ整形（クオート・インデント・3分類の並び）。変わったときだけ書き換わる
+            from . import fmt
+            try:
+                if fmt.format_file(cfg.path):
+                    rep.add("お知らせ", "config.yaml を整形しました（ytpl.check --fix と同じ）")
+            except Exception as e:   # 整形できなくても同期は止めない
+                rep.add("警告", f"config.yaml を整形できませんでした: {e}")
         text = rep.render(header)
         if not dry_run:
             catalog.save()
             ledger.save()
-            cfg.save()
             if not create_only:
                 from . import mix_index
                 mix_index.write(data / "mix" / "index.json",
@@ -704,38 +712,46 @@ def run(config_path="config.yaml", data_dir="data", report_dir="reports",
             if pl.get("id") and pl["id"] in alive:
                 state.setdefault("rejected_promotions", {})[pl["id"]] = {"name": pl.get("name") or rec["video"], "at": today}
             decisions.mark(rec, "applied", now.isoformat(timespec="seconds"))
-    # 1g. 再生リストの組み合わせ（ミックスAPIの「再生リスト」画面の「お気に入り」）を config.yaml の playlist_mixes に書く
-    from .pull_config import save_playlist_mix
+    # 1g. オリジナルミックスリスト（ミックスAPIの「作成」画面で保存したもの）を config.yaml の mixlists に書く。
+    # 以前の playlist_mixes（再生リストの組み合わせ）が残っていれば、先に mixlists へ移す
+    from . import mixlists
+    if cfg.doc.get("playlist_mixes") is not None:
+        if dry_run:
+            rep.add("お知らせ", "playlist_mixes を mixlists（オリジナルミックスリスト）に移します")
+        else:
+            moved = mixlists.migrate_playlist_mixes(cfg)
+            rep.add("お知らせ", "playlist_mixes を mixlists（オリジナルミックスリスト）に移しました"
+                    + (f"（{'、'.join(moved)}）" if moved else ""))
     names_by_id = {p.id: p.name for p in rules.declared_playlists(cfg) if p.id}
-    from .pull_config import order_playlist_mixes, rename_playlist_mix
-    for rec in decisions.pending_combos():
+    label = "オリジナルミックスリスト"
+    for rec in decisions.pending_mixlists():
         if rec["action"] == "order":
             try:
                 names = [str(n) for n in json.loads(rec.get("dest") or "[]")]
             except ValueError:
                 names = []
-            result = order_playlist_mixes(cfg, names, dry_run)
+            result = mixlists.order(cfg, names, dry_run)
             if result == "ordered":
-                rep.add("再生リストの組み合わせ", "並べ替え: " + "、".join(names))
+                rep.add(label, "並べ替え: " + "、".join(names))
         elif rec["action"] == "rename":
             new = str(rec.get("dest_name") or "").strip()
-            result = rename_playlist_mix(cfg, rec["video"], new, dry_run) if new else "invalid"
-            rep.add("再生リストの組み合わせ", f"名前の変更: {rec['video']} → {new}"
+            result = mixlists.rename(cfg, rec["video"], new, dry_run) if new else "invalid"
+            rep.add(label, f"名前の変更: {rec['video']} → {new}"
                     + ({"missing": "（見つかりません）", "duplicate": "（同じ名前があります）", "invalid": "（名前がありません）"}
                        .get(result, "")))
         elif rec["action"] == "delete":
-            result = save_playlist_mix(cfg, rec["video"], None, dry_run)
-            rep.add("再生リストの組み合わせ", f"削除: {rec['video']}" + ("（見つかりません）" if result == "missing" else ""))
+            result = mixlists.save(cfg, rec["video"], None, names_by_id, dry_run)
+            rep.add(label, f"削除: {rec['video']}" + ("（見つかりません）" if result == "missing" else ""))
         else:
-            ids = [i for i in str(rec.get("dest") or "").split(",") if i]
-            known = [(i, names_by_id[i]) for i in ids if i in names_by_id]
-            if not known:
-                result = "invalid"
-                rep.add("警告", f"再生リストの組み合わせ「{rec['video']}」を保存しませんでした（管理している再生リストがありません）")
+            if rec.get("target") == COMBO_TARGET:   # 以前の記録：再生リストの ID をカンマでつないだもの
+                definition = {"playlists": {"items": [i for i in str(rec.get("dest") or "").split(",") if i]}}
             else:
-                result = save_playlist_mix(cfg, rec["video"], known, dry_run)
-                rep.add("再生リストの組み合わせ", f"{'保存' if result == 'saved' else '上書き'}: {rec['video']}"
-                        f"（{'、'.join(n for _, n in known)}）")
+                definition = mixlists.definition_of(rec)
+            result = mixlists.save(cfg, rec["video"], definition, names_by_id, dry_run) if definition else "invalid"
+            if result == "invalid":
+                rep.add("警告", f"{label}「{rec['video']}」を保存しませんでした（条件がありません）")
+            else:
+                rep.add(label, f"{'保存' if result == 'saved' else '上書き'}: {rec['video']}")
         if not dry_run:
             decisions.mark(rec, result, now.isoformat(timespec="seconds"))
     for rec in decisions.pending_promotion_approvals():
