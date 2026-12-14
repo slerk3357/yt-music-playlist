@@ -143,7 +143,9 @@ test("一時リストを作れなければ、YouTube へは送らず開き方を
   assert.match(html, /もう一度試す/);
   assert.match(html, /https:\/\/music\.youtube\.com\/watch\?v=/);
   assert.match(html, /https:\/\/www\.youtube\.com\/watch_videos\?video_ids=/);
-  assert.equal(calls.filter((c) => c.url.includes("watch_videos")).length, 2);   // User-Agent を変えて2回試す
+  assert.equal(calls.filter((c) => c.url.includes("watch_videos")).length, 4);   // www と m で、User-Agent を変えて2回ずつ試す
+  assert.match(html, /YouTube の応答/);
+  assert.match(html, /www\.youtube\.com（android）: \d+ → consent\.youtube\.com\/m/);
   // YouTube Music 用のリンクを作れなかったことを、ブラウザ（localStorage）に残す script
   const script = /<script>([\s\S]*?)<\/script>/.exec(html)[1];
   const store = new Map([["ytpl-temp-failures", JSON.stringify([{ at: "old", path: "/x", count: 1 }])]]);
@@ -170,6 +172,30 @@ test("一時リスト：リダイレクトでなくページを返したとき�
     { v: "v1", list: "TLGGQWERTYUIOPASDF" });
   assert.equal(parseWatchBody("<html></html>", "v1"), null);
 });
+test("一時リスト：www で断られたら m.youtube.com でも試し、試した結果（ID は含めない）を残す", async () => {
+  const { resolveTemporaryList, bodyHint, traceSummary } = await import("../../src/app.js");
+  const calls = [];
+  const fake = async (url) => {
+    calls.push(new URL(url).host);
+    if (url.startsWith("https://www.")) {
+      return new Response("<html>Our systems have detected unusual traffic</html>", { status: 200 });
+    }
+    return new Response(null, { status: 303, headers: { location: "https://m.youtube.com/watch?v=a1&list=TLGGabcdefghijklmn" } });
+  };
+  const trace = [];
+  assert.deepEqual(await resolveTemporaryList(["a1", "a2"], fake, trace), { v: "a1", list: "TLGGabcdefghijklmn" });
+  assert.deepEqual(calls, ["www.youtube.com", "www.youtube.com", "m.youtube.com"]);
+  assert.equal(trace[0].body, "ロボット確認（captcha）");
+  assert.equal(trace[2].location, "m.youtube.com/watch（list あり）");
+  assert.ok(!JSON.stringify(trace).includes("TLGGabc") && !JSON.stringify(trace).includes("a1"));
+  assert.match(traceSummary(trace)[0], /www\.youtube\.com（android）: 200 ロボット確認/);
+  assert.equal(bodyHint('<form action="https://consent.youtube.com/save">'), "同意画面");
+  const failing = [];
+  assert.equal(await resolveTemporaryList(["a1"], async () => { throw new Error("boom"); }, failing), null);
+  assert.equal(failing.length, 4);
+  assert.match(failing[0].error, /boom/);
+});
+
 
 // 画面（pages/）は loader の結果を JSON で受け取って確かめる（harness.js）
 const props = async (w, path, env = ENV) => {
@@ -196,7 +222,7 @@ test("ルートのファイル構成（Void の routes/）", () => {
   const paths = ROUTE_TABLE.map((r) => `${Object.keys(r.module).filter((k) => k === k.toUpperCase()).join(",")} ${r.path}`).sort();
   assert.deepEqual(paths, [
     "GET /cleanup/:n", "GET /hand/:n", "GET /make", "GET /playlists", "GET /random", "GET /suggestions/:n", "GET /top/:name", "GET /combo/:name", "GET /mixlist/:name", "GET /api/catalog",
-    "GET /api/mixlists", "GET /api/sync/decisions", "POST /api/mixlist", "POST /api/decide", "POST /api/promotion", "POST /api/review/channel", "POST /api/review/playlist", "POST /api/review/skip", "POST /api/sync/ack",
+    "GET /api/mixlists", "GET /api/diag/temp-list", "GET /api/sync/decisions", "POST /api/mixlist", "POST /api/decide", "POST /api/promotion", "POST /api/review/channel", "POST /api/review/playlist", "POST /api/review/skip", "POST /api/sync/ack",
   ].sort());
   // 画面は pages/（React）
   assert.deepEqual(PAGE_TABLE.map((p) => p.path).sort(), ["/", "/builder", "/cleanup", "/hand", "/ignored", "/promotions", "/reports", "/reports/:id", "/review", "/suggestions"]);

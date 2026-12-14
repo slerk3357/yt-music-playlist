@@ -37,9 +37,11 @@ export const json = (data, status = 200) =>
 const redirect = (location) => new Response(null, { status: 302, headers: { Location: location, ...NO_STORE } });
 
 const USER_AGENTS = [
-  "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126 Mobile Safari/537.36",
-  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126 Safari/537.36",
+  ["android", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"],
+  ["pc", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"],
 ];
+// www で断られたときは、モバイル版（m.youtube.com）でも試す
+const WATCH_HOSTS = ["www.youtube.com", "m.youtube.com"];
 
 /** リダイレクトせずにページを返したときは、本文から一時リスト（TLGG…）の ID を探す。 */
 export function parseWatchBody(body, firstVideo) {
@@ -48,31 +50,82 @@ export function parseWatchBody(body, firstVideo) {
   return list && firstVideo ? { v: firstVideo, list } : null;
 }
 
+/** 応答の本文から、断られた理由の手がかりを探す（診断用。本文そのものは残さない）。 */
+export function bodyHint(body) {
+  const b = String(body || "");
+  if (!b) return "本文なし";
+  if (/consent\.(youtube|google)\.com|before you continue|続行する前に/i.test(b)) return "同意画面";
+  if (/google\.com\/sorry|unusual traffic|recaptcha|captcha/i.test(b)) return "ロボット確認（captcha）";
+  if (/confirm you.re not a bot|ボットではないことを確認/i.test(b)) return "ロボット確認（ログインを求める）";
+  if (/TLGG/.test(b)) return "TLGG あり";
+  return `ほかのページ（${b.length} 文字）`;
+}
+
+/** Location を、クエリを除いた「ホスト＋パス」にする（診断用。動画 ID などは残さない）。 */
+function locationHint(location) {
+  if (!location) return null;
+  try {
+    const u = new URL(location, "https://www.youtube.com");
+    return `${u.host}${u.pathname}${u.searchParams.has("list") ? "（list あり）" : ""}`;
+  } catch {
+    return "（読めない URL）";
+  }
+}
+
 /**
  * watch_videos で一時リスト（TLGG…）を作り、v と list を返す。失敗したら null。
- * 同意画面などで失敗することがあるので、User-Agent を変えてもう一度試し、リダイレクトでなければ本文も探す。
+ * 同意画面やロボット確認で失敗することがあるので、User-Agent とホスト（www / m）を変えて試し、リダイレクトでなければ本文も探す。
+ * trace（配列）を渡すと、試した結果（状態コード・リダイレクト先のホストとパス・本文の手がかり）を入れる。
  */
-export async function resolveTemporaryList(videoIds, fetchImpl = fetch) {
-  for (const ua of USER_AGENTS) {
-    const res = await fetchImpl(watchVideosUrl(videoIds), {
-      redirect: "manual",
-      headers: {
-        Cookie: "SOCS=CAI; CONSENT=YES+cb", // 同意画面（consent.youtube.com）へのリダイレクトを避ける
-        "User-Agent": ua,
-        "Accept-Language": "ja,en;q=0.8",
-      },
-    });
-    const got = parseWatchRedirect(res.headers.get("location"))
-      || (res.status === 200 ? parseWatchBody(await res.text().catch(() => ""), videoIds[0]) : null);
-    if (got) return got;
+export async function resolveTemporaryList(videoIds, fetchImpl = fetch, trace = null) {
+  const path = watchVideosUrl(videoIds).replace(/^https:\/\/[^/]+/, "");
+  for (const host of WATCH_HOSTS) {
+    for (const [uaName, ua] of USER_AGENTS) {
+      const step = { host, ua: uaName };
+      try {
+        const res = await fetchImpl(`https://${host}${path}`, {
+          redirect: "manual",
+          headers: {
+            Cookie: "SOCS=CAI; CONSENT=YES+cb", // 同意画面（consent.youtube.com）へのリダイレクトを避ける
+            "User-Agent": ua,
+            Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+            "Accept-Language": "ja,en;q=0.8",
+          },
+        });
+        step.status = res.status;
+        const location = res.headers.get("location");
+        step.location = locationHint(location);
+        let got = parseWatchRedirect(location);
+        if (!got && res.status === 200) {
+          const body = await res.text().catch(() => "");
+          got = parseWatchBody(body, videoIds[0]);
+          step.body = bodyHint(body);
+        }
+        step.ok = !!got;
+        trace?.push(step);
+        if (got) return got;
+      } catch (e) {
+        step.error = String(e?.message || e).slice(0, 200);
+        trace?.push(step);
+      }
+    }
   }
   return null;
+}
+
+/** 試した結果の短い説明（失敗の画面に出す）。 */
+export function traceSummary(trace) {
+  return (trace || []).map((t) => `${t.host}（${t.ua}）: ${t.error ? `接続エラー ${t.error}` : [t.status, t.location && `→ ${t.location}`, t.body].filter(Boolean).join(" ")}`);
 }
 
 const query = (c) => c.req.query() || {};
 const wantsJson = (q) => q.format === "json";
 const pageOf = (q) => Math.max(0, Number.parseInt(q.p ?? "0", 10) || 0);
-const tempList = (c, ids) => (c.get("resolveTemporaryList") || resolveTemporaryList)(ids).catch(() => null);
+const tempList = (c, ids) => {
+  const trace = [];
+  c.set("tempTrace", trace);
+  return (c.get("resolveTemporaryList") || resolveTemporaryList)(ids, fetch, trace).catch(() => null);
+};
 
 /**
  * 一時リストを作れなかったときの画面。以前は watch_videos（YouTube）へそのまま送っていたため、
@@ -100,6 +153,34 @@ function youtubeOpen(q, ids) {
   return q.app === "intent" ? intentUrl(url, YT_PACKAGE) : url;
 }
 
+function traceHtml(trace) {
+  const lines = traceSummary(trace);
+  return lines.length
+    ? `<details style="margin:.5rem 0;font-size:.85rem;color:#555"><summary>YouTube の応答（原因の手がかり）</summary><ul>`
+      + lines.map((l) => `<li>${escapeHtml(l)}</li>`).join("") + `</ul></details>`
+    : "";
+}
+
+/**
+ * GET /api/diag/temp-list?v=<動画ID>,… 一時リストを作るときの YouTube の応答を調べる（診断用。既定は管理している曲から5曲）。
+ * 結果には動画 ID や一時リストの ID は入れない（状態コード・リダイレクト先のホストとパス・本文の手がかりだけ）。
+ */
+export async function diagTempListRoute(c) {
+  const q = query(c);
+  const { managed } = c.get("data");
+  const ids = String(q.v || "").split(",").map((s) => s.trim()).filter((id) => managed.has(id)).slice(0, MAX_VIDEOS);
+  const use = ids.length ? ids : [...managed].slice(0, 5);
+  if (!use.length) return json({ error: "管理している曲がありません" }, 400);
+  const trace = [];
+  const started = Date.now();
+  const got = await resolveTemporaryList(use, fetch, trace).catch((e) => ({ error: String(e) }));
+  return json({
+    ok: !!got?.list, videos: use.length, ms: Date.now() - started,
+    colo: c.req.raw?.cf?.colo ?? null, country: c.req.raw?.cf?.country ?? null,
+    attempts: trace, summary: traceSummary(trace),
+  });
+}
+
 function fallbackPage(c, q, ids) {
   const music1 = `https://music.youtube.com/watch?v=${encodeURIComponent(ids[0])}`;
   const musicHref = q.app === "intent" ? intentUrl(music1) : music1;
@@ -113,6 +194,7 @@ function fallbackPage(c, q, ids) {
     + `<title>一時リストを作れませんでした</title></head><body style="font-family:system-ui,sans-serif;max-width:32rem;margin:2rem auto;padding:0 1rem;line-height:1.6">`
     + `<h1 style="font-size:1.2rem">一時リストを作れませんでした</h1>`
     + `<p>YouTube が一時リスト（${ids.length} 曲）の作成に応じませんでした。少し待ってもう一度試すか、開き方を選んでください。</p>`
+    + traceHtml(c.get("tempTrace"))
     + link(c.req.url, "もう一度試す", true)
     + (wantYoutube ? "" : link(musicHref, "YouTube Music で1曲目を開く（一時リストなし）", false))
     + link(ytHref, `YouTube で開く（${ids.length} 曲。YouTube 側で一時リストになります）`, false)
