@@ -172,6 +172,16 @@ test("一時リスト：リダイレクトでなくページを返したとき�
     { v: "v1", list: "TLGGQWERTYUIOPASDF" });
   assert.equal(parseWatchBody("<html></html>", "v1"), null);
 });
+test("診断：YouTube Music の一時リストを端末で試すリンク集", async () => {
+  setupWorld();
+  const res = await worker.fetch(new Request("https://mix.example/diag/music-links"), ENV, CTX);
+  assert.equal(res.status, 200);
+  const html = await res.text();
+  assert.match(html, /https:\/\/music\.youtube\.com\/watch_videos\?video_ids=/);
+  assert.match(html, /intent:\/\/www\.youtube\.com\/watch_videos\?video_ids=[^"]*package=com\.google\.android\.apps\.youtube\.music;/);
+  assert.match(html, /package=com\.google\.android\.youtube;/);
+});
+
 test("一時リスト：www で断られたら m.youtube.com でも試し、試した結果（ID は含めない）を残す", async () => {
   const { resolveTemporaryList, bodyHint, traceSummary } = await import("../../src/app.js");
   const calls = [];
@@ -222,7 +232,7 @@ test("ルートのファイル構成（Void の routes/）", () => {
   const paths = ROUTE_TABLE.map((r) => `${Object.keys(r.module).filter((k) => k === k.toUpperCase()).join(",")} ${r.path}`).sort();
   assert.deepEqual(paths, [
     "GET /cleanup/:n", "GET /hand/:n", "GET /make", "GET /playlists", "GET /random", "GET /suggestions/:n", "GET /top/:name", "GET /combo/:name", "GET /mixlist/:name", "GET /api/catalog",
-    "GET /api/mixlists", "GET /api/diag/temp-list", "GET /api/sync/decisions", "POST /api/mixlist", "POST /api/decide", "POST /api/promotion", "POST /api/review/channel", "POST /api/review/playlist", "POST /api/review/skip", "POST /api/sync/ack",
+    "GET /api/mixlists", "GET /api/diag/temp-list", "GET /diag/music-links", "GET /api/sync/decisions", "POST /api/mixlist", "POST /api/decide", "POST /api/promotion", "POST /api/review/channel", "POST /api/review/playlist", "POST /api/review/skip", "POST /api/sync/ack",
   ].sort());
   // 画面は pages/（React）
   assert.deepEqual(PAGE_TABLE.map((p) => p.path).sort(), ["/", "/builder", "/cleanup", "/hand", "/ignored", "/promotions", "/reports", "/reports/:id", "/review", "/suggestions"]);

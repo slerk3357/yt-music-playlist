@@ -181,6 +181,37 @@ export async function diagTempListRoute(c) {
   });
 }
 
+/**
+ * GET /diag/music-links  YouTube Music で一時リストを開く方法を、スマホで試すためのリンク集（診断用）。
+ * Worker からは YouTube にロボット確認で断られるため、端末から一時リストを作れるかを確かめる。
+ */
+export function diagMusicLinksRoute(c) {
+  const { managed, index } = c.get("data");
+  const ids = [...managed].slice(0, 5);
+  if (!ids.length) return text("管理している曲がありません", 400);
+  const list = ids.join(",");
+  const tests = [
+    ["A", "YouTube Music の watch_videos（普通のリンク）", `https://music.youtube.com/watch_videos?video_ids=${list}`],
+    ["B", "YouTube Music の watch_videos（YouTube Music アプリを指定）", intentUrl(`https://music.youtube.com/watch_videos?video_ids=${list}`)],
+    ["C", "YouTube の watch_videos を YouTube Music アプリで開く", intentUrl(`https://www.youtube.com/watch_videos?video_ids=${list}`)],
+    ["D", "YouTube の watch_videos を YouTube アプリで開く（比較用。今も使える方法）", intentUrl(`https://www.youtube.com/watch_videos?video_ids=${list}`, YT_PACKAGE)],
+  ];
+  const titles = ids.map((id, k) => `<li>${k + 1}. ${escapeHtml(index.videos?.[id]?.t || id)}</li>`).join("");
+  const body = `<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">`
+    + `<title>YouTube Music の一時リストの試験</title></head><body style="font-family:system-ui,sans-serif;max-width:32rem;margin:1.5rem auto;padding:0 1rem;line-height:1.6">`
+    + `<h1 style="font-size:1.2rem">YouTube Music の一時リストの試験</h1>`
+    + `<p>それぞれ押して、YouTube Music（D は YouTube）で、下の ${ids.length} 曲がこの順の一時リストとして再生されるか確かめてください。</p>`
+    + `<ol style="font-size:.9rem;color:#444;list-style:none;padding:0">${titles}</ol>`
+    + tests.map(([k, label, href]) => `<p><a href="${escapeHtml(href)}" style="display:block;padding:.7rem 1rem;border:1px solid #ccc;border-radius:.6rem;text-decoration:none;color:#111">`
+      + `<b>${k}</b>　${escapeHtml(label)}</a></p>`).join("")
+    + `<h2 style="font-size:1rem;margin-top:1.5rem">E　ブラウザで作って、YouTube Music に持っていく</h2>`
+    + `<p>下の URL をコピーし、Chrome のアドレスバーに貼って開きます（アドレスバーに入力すると、アプリではなくブラウザで開きます）。`
+    + `開いたあとの URL（watch?v=…&amp;list=TLGG…）の <code>www.youtube.com</code> か <code>m.youtube.com</code> を <code>music.youtube.com</code> に書き換えて開き、YouTube Music で同じ並びになるか確かめてください。</p>`
+    + `<textarea readonly rows="3" style="width:100%;font-size:.8rem" onclick="this.select()">${escapeHtml(`https://www.youtube.com/watch_videos?video_ids=${list}`)}</textarea>`
+    + `</body></html>`;
+  return new Response(body, { headers: { "Content-Type": "text/html; charset=utf-8", ...NO_STORE } });
+}
+
 function fallbackPage(c, q, ids) {
   const music1 = `https://music.youtube.com/watch?v=${encodeURIComponent(ids[0])}`;
   const musicHref = q.app === "intent" ? intentUrl(music1) : music1;
