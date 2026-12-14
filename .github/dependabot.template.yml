@@ -1,0 +1,19 @@
+# Dependabot の設定のひな形。Secrets のあるリポジトリ（実際に運用する非公開リポジトリ）でだけ、
+# 毎日の同期（.github/workflows/sync.yml）がこれを .github/dependabot.yml に写して commit する。
+# 公開用リポジトリなど Secrets のないリポジトリでは Dependabot を動かさない（更新のブランチを作らない）。
+# 変えるときは、このファイルを変える（.github/dependabot.yml は同期が上書きする）
+# 依存の更新をプルリクエストで知らせる（SHA で固定した Actions も、新しい SHA に更新される）
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+  - package-ecosystem: pip
+    directory: /
+    schedule:
+      interval: monthly
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: monthly

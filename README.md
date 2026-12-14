@@ -306,7 +306,7 @@ Google Cloud の OAuth 同意画面を「本番環境」に公開できる場合
 2. **main ブランチの保護:** 非公開リポジトリの Settings → Rules → Rulesets → New branch ruleset で、対象を `main` にし、**Block force pushes** と **Restrict deletions** を有効にします。バックアップ（`data/`）の履歴を消されないようにするためです。プルリクエストの必須化はしません（同期が直接 push するため）。
 3. **秘密の扱い:** Apps Script は、GitHub の OIDC トークン（その実行専用・数分で失効・使い回し不可）を確かめてからトークンを返すので、保存しておく秘密はありません。守るべきなのは、**非公開リポジトリの main ブランチと、`.github/workflows/sync.yml`・`tools.yml` の中身**です（ここを書き換えられると、YouTube のトークンを受け取るジョブを作れてしまう）。共同編集者を増やさず、ワークフローの変更は内容を確かめてから取り込んでください。Apps Script のプロジェクトも、自分以外を編集者にしないでください。Cloudflare の API トークン（`CLOUDFLARE_API_TOKEN`）を使うのはデプロイのジョブだけです。漏れた疑いがあれば、Cloudflare の My Profile → API Tokens で無効にして作り直します。同期用のサービストークンが漏れた疑いがあれば、Zero Trust で失効させて作り直し、GitHub の Secrets を更新して「deploy-worker」を実行します（このトークンだけでは同期用 API も使えません）。
 4. **Cloudflare の GitHub 連携:** 使いません（デプロイは GitHub Actions から）。以前の方式で入れた「Cloudflare Workers and Pages」の GitHub App は、GitHub の Settings → Applications → Installed GitHub Apps から外して構いません。
-5. **依存の更新:** `.github/dependabot.yml` により、Actions・Python・Worker の依存の更新が月1回プルリクエストで届きます。中身（変更履歴）を確認してからマージしてください。
+5. **依存の更新:** Actions・Python・Worker の依存の更新が、Dependabot から月1回プルリクエストで届きます。中身（変更履歴）を確認してからマージしてください。Dependabot は Secrets のあるリポジトリでだけ動きます（毎日の同期が `.github/dependabot.template.yml` を `.github/dependabot.yml` に写して commit する。設定を変えるときはひな形のほうを変える）。公開用リポジトリでは動かず、更新のブランチも作られません。
 
 ## 開発
 ```bash
