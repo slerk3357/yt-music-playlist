@@ -112,6 +112,8 @@ jobs:
           CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
           MIX_DOMAIN: ${{ vars.MIX_DOMAIN }}
           MIX_WORKERS_DEV: ${{ vars.MIX_WORKERS_DEV }}
+          # 一時リストを代わりに作る Apps Script のウェブアプリ（任意。README「一時リスト用の Apps Script」）
+          TEMP_LIST_URL: ${{ vars.TEMP_LIST_URL }}
         # Access（ログイン・同期用のサービストークン）、Worker のシークレット（ALLOWED_EMAILS・SYNC_CLIENT_ID・
         # ALLOWED_REPOSITORY(_ID)）、Worker の URL（deployment.json）
         run: node scripts/cloudflare.mjs finish

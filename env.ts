@@ -13,4 +13,6 @@ export default defineEnv({
   // 同期用 API（/api/sync/…）を呼べる GitHub リポジトリ（持ち主/名前）と、その数字の ID。OIDC トークンで確かめる
   ALLOWED_REPOSITORY: string().optional(),
   ALLOWED_REPOSITORY_ID: string().optional(),
+  // 一時リストを代わりに作る Apps Script のウェブアプリの URL（gas-temp-list/）。Worker からはロボット確認で止められることがあるため
+  TEMP_LIST_URL: string().optional(),
 });

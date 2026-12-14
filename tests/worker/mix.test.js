@@ -172,6 +172,34 @@ test("一時リスト：リダイレクトでなくページを返したとき�
     { v: "v1", list: "TLGGQWERTYUIOPASDF" });
   assert.equal(parseWatchBody("<html></html>", "v1"), null);
 });
+test("一時リスト：ロボット確認（google.com/sorry）に送られたら、ほかは試さず Apps Script に代わりに作ってもらう", async () => {
+  const { resolveTemporaryList, traceSummary } = await import("../../src/app.js");
+  const GAS = "https://script.google.com/macros/s/XYZ/exec";
+  const calls = [];
+  const fake = (gasBody) => async (url) => {
+    calls.push(url);
+    if (url.startsWith(GAS)) return new Response(JSON.stringify(gasBody), { status: 200 });
+    return new Response(null, { status: 302, headers: { location: "https://www.google.com/sorry/index?continue=x" } });
+  };
+  let trace = [];
+  assert.deepEqual(await resolveTemporaryList(["a1", "a2"], fake({ ok: true, v: "a1", list: "TLGGabcdefghijklmn" }), trace, { appsScriptUrl: GAS }),
+    { v: "a1", list: "TLGGabcdefghijklmn" });
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1], `${GAS}?v=a1%2Ca2`);
+  assert.deepEqual(trace.map((t) => [t.host, t.ok]), [["www.youtube.com", false], ["Apps Script", true]]);
+  // Apps Script でも作れない
+  calls.length = 0;
+  trace = [];
+  assert.equal(await resolveTemporaryList(["a1"], fake({ ok: false, error: "上限です" }), trace, { appsScriptUrl: GAS }), null);
+  assert.match(traceSummary(trace)[1], /^Apps Script: 200 上限です/);
+  // おかしな応答は使わない
+  assert.equal(await resolveTemporaryList(["a1"], fake({ ok: true, list: "PLnotatemplist" }), [], { appsScriptUrl: GAS }), null);
+  // Apps Script を設定していなければ、その旨を残す
+  trace = [];
+  assert.equal(await resolveTemporaryList(["a1"], fake({}), trace), null);
+  assert.match(traceSummary(trace)[1], /TEMP_LIST_URL/);
+});
+
 test("診断：YouTube Music の一時リストを端末で試すリンク集", async () => {
   setupWorld();
   const res = await worker.fetch(new Request("https://mix.example/diag/music-links"), ENV, CTX);

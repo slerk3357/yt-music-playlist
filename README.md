@@ -214,7 +214,7 @@ YouTube Music 用の一時リストを作れないときは、失敗の画面の
 「セットアップ」の 3.・4. で済んでいます。デプロイのたびに「deploy-worker」が次を自動で行います（`scripts/cloudflare.mjs`）。
 - `void deploy`：Worker `yt-music-playlist-mix` と D1 データベースを作り（初回）、マイグレーションを適用してデプロイ。作ったものの ID は `void.lock.json` に書かれ、自動で commit されます（**このファイルは消さないでください**。消すと次のデプロイで別のデータベースが作られます）
 - Access（Worker 全体。`/api/sync/` も含む）：ログイン（この Cloudflare アカウントのメンバー、セッション30日）と、同期用のサービストークン（Service Auth）。ログインしていないリクエストがログイン画面に送られることも、デプロイのたびに確かめます
-- Worker のシークレット：`SYNC_CLIENT_ID`（同期用のサービストークン）、`ALLOWED_REPOSITORY`・`ALLOWED_REPOSITORY_ID`（同期用 API を呼べるリポジトリ。この非公開リポジトリ）、`ACCESS_AUD`・`ACCESS_TEAM_DOMAIN`（Access の JWT の確認用）、（あれば）`ALLOWED_EMAILS`
+- Worker のシークレット：`SYNC_CLIENT_ID`（同期用のサービストークン）、`ALLOWED_REPOSITORY`・`ALLOWED_REPOSITORY_ID`（同期用 API を呼べるリポジトリ。この非公開リポジトリ）、`ACCESS_AUD`・`ACCESS_TEAM_DOMAIN`（Access の JWT の確認用）、（あれば）`ALLOWED_EMAILS`・`TEMP_LIST_URL`（下の「一時リスト用の Apps Script」）
 - デプロイ後の起動確認：同期用のサービストークンで Access を通ります
 - Worker の URL を `deployment.json` に書いて commit（毎日の同期が読む。別の URL を使うときは Variable `MIX_WORKER_URL`）
 
@@ -230,6 +230,18 @@ YouTube Music 用の一時リストを作れないときは、失敗の画面の
 
 実際のドメイン名は GitHub の Variable にだけ書き、公開リポジトリのコードには書きません（`domain.mjs` が読む）。
 
+**一時リスト用の Apps Script（推奨）**
+
+YouTube Music で開く一時リストは、Worker が YouTube の `watch_videos` から作ります。ところが Cloudflare の IP アドレスは、時々（または続けて）Google のロボット確認（`www.google.com/sorry`）に送られて、作れなくなります。そのときに Google のサーバーから代わりに作る、小さな Apps Script のウェブアプリを用意できます（`gas-temp-list/`。Worker で作れたときは使いません）。
+
+1. [Apps Script](https://script.google.com/) で「新しいプロジェクト」を作ります。**トークン発行用（`gas/`）とは別のプロジェクト**にします（こちらは YouTube の権限を持たず、外部への接続だけを使う）。
+2. 「プロジェクトの設定」で「『appsscript.json』マニフェスト ファイルをエディタで表示する」をオンにし、`gas-temp-list/appsscript.json` と `gas-temp-list/Code.gs` の中身を貼ります。
+3. `testCreateTempList` の動画 ID を管理している曲のものに変えて「実行」し、「作れました」と出ることを確かめます（初回は外部への接続の許可を求められます）。
+4. 「デプロイ」→「新しいデプロイ」→ 種類「ウェブアプリ」、実行するユーザー「自分」、アクセスできるユーザー「全員」でデプロイし、ウェブアプリの URL（`https://script.google.com/macros/s/…/exec`）をコピーします。
+5. GitHub の Variable `TEMP_LIST_URL` にその URL を登録し、Actions →「deploy-worker」を実行します（Worker のシークレット `TEMP_LIST_URL` に入ります。Variable を消して実行すると、使わなくなります）。
+
+このウェブアプリは認証をしません。受け取るのは公開されている動画の ID（50 個まで）だけで、返すのは一時リストの ID だけです（YouTube への書き込みや個人の情報はありません）。動画 ID の形を確かめ、1分あたり 30 回までに制限しています。うまく作れているかは、失敗の画面の「YouTube の応答」か `/api/diag/temp-list` で確かめられます。
+
 **以前の Worker（`yt-music-mix`、Workers Builds で自動ビルド）から移るとき**
 1. 「セットアップ」の 3.・4. を済ませ、Actions →「deploy-worker」→「Run workflow」で新しい Worker を作ります。
 2. 古い Worker に残っていた「追加」「却下」で未反映のものは、先に一度同期を走らせて反映しておくと確実です（反映済みの決定は `data/decisions.yaml` に残っているので、却下した曲が再び提案されることはありません）。
@@ -240,7 +252,7 @@ YouTube Music 用の一時リストを作れないときは、失敗の画面の
 - **ログイン後のアプリ起動:** ログイン画面を経由した直後は、YouTube Music アプリではなくブラウザで開くことがあります。2回目以降（ログイン済み）は、そのままアプリが開きます。ブラウザで開いてしまう場合は `?app=intent` を付けてください。
 - **iPhone:** 別ドメインからのリダイレクトではアプリが開かず、Safari で Web 版の YouTube Music が開きやすくなります（画面上部のバナーからアプリに切り替えられます）。
 - **一時リスト:** 時間がたつと使えなくなるので、保存用ではなく「今聴く」用です。残したいときは、YouTube Music の再生画面の「保存」から再生リストに保存できます。
-- **非公式の仕組み:** `watch_videos` は YouTube の公式APIではないので、仕様が変わると動かなくなる可能性があります。一時リストを作れなかったときは、`watch_videos` の URL を直接開きます（YouTube のアプリかブラウザで再生されます）。
+- **非公式の仕組み:** `watch_videos` は YouTube の公式APIではないので、仕様が変わると動かなくなる可能性があります。一時リストを作れなかったとき（Apps Script でも作れなかったとき）は、開き方を選ぶ画面を出します。
 - **再生できない曲:** YouTube Music で再生できない動画は、リストの中でグレー表示になるか、飛ばされます。
 - **索引の反映:** 毎日の同期のあと、「deploy-worker」が終わる（数分）と新しい曲が選ばれるようになります。メニューに索引の日時が出ます。
 - **手元での確認:** Node.js 24.22 以上で `npm ci && npm test && npm run typecheck`。`npm run dev` で手元のサーバーが立ちます（Access がないので、画面はすべて 403 になります）。決定の保存先の形（`db/schema.ts`）を変えたら `npm run db:generate` でマイグレーションを作って commit します。
@@ -311,7 +323,7 @@ Google Cloud の OAuth 同意画面を「本番環境」に公開できる場合
 ## 開発
 ```bash
 uv run --group dev pytest -q  # 偽APIを使ったテスト（Python）
-node --test gas/test/*.test.mjs   # Apps Script の OIDC 検証のテスト
+node --test gas/test/*.test.mjs gas-temp-list/test/*.test.mjs   # Apps Script（OIDC の検証・一時リスト）のテスト
 npm ci && npm test && npm run typecheck   # ミックスAPI（Node.js 24.22 以上）
 uv run python -m ytpl.check          # config.yaml の整合性チェック（--fix で整形も）
 uv run python -m ytpl.sync --dry-run # 手元で試す（自前の OAuth クライアントの環境変数が必要。Apps Script の方式では Actions の dry_run を使う）
@@ -327,5 +339,6 @@ uv run python -m ytpl.sync --dry-run # 手元で試す（自前の OAuth クラ�
 | `tests/`（`tests/worker/` はミックスAPI） | テスト |
 | `scripts/` | `cloudflare.mjs`（デプロイ時の Cloudflare 設定）・`get_token.py` |
 | `gas/` | Apps Script（YouTube のトークンを渡す） |
+| `gas-temp-list/` | Apps Script（一時リストを代わりに作る。任意） |
 
 `uv` で `src/__init__.py`（や `src/<名前>/__init__.py`）ができてしまう場合は、`pyproject.toml` が `uv init --package` / `--lib` で作られたもの（ビルドの設定つき）に置き換わっていないか確かめてください。このリポジトリの `pyproject.toml` は `[tool.uv] package = false` なので、uv は依存を入れるだけで、`src/` には何も作りません。できたファイルは消してかまいません。

@@ -24,11 +24,16 @@ export function accessMiddleware(settings) {
   };
 }
 
-/** ルートで使うデータ（c.get("data")）と、決定の保存先（c.get("decisions")）を用意する。 */
-export function contextMiddleware(data, decisions) {
+/**
+ * ルートで使うデータ（c.get("data")）と、決定の保存先（c.get("decisions")）を用意する。
+ * settings() の TEMP_LIST_URL は、一時リストを代わりに作る Apps Script のウェブアプリ（c.get("tempListUrl")）。
+ */
+export function contextMiddleware(data, decisions, settings = () => ({})) {
   return async (c, next) => {
     c.set("data", data);
     c.set("decisions", decisions());
+    const url = settings().TEMP_LIST_URL;
+    if (url) c.set("tempListUrl", url);
     return next();
   };
 }

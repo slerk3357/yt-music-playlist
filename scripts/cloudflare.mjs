@@ -256,6 +256,16 @@ async function finish() {
   // ALLOWED_EMAILS がなければ、アカウントのメンバーなら誰でも使える（Worker 側の追加の絞り込みなし）
   if (emails().length) secrets.ALLOWED_EMAILS = emails().join(",");
   else await cf("DELETE", `/accounts/${acc}/workers/scripts/${WORKER}/secrets/ALLOWED_EMAILS`).catch(() => null);
+  // 一時リストを代わりに作る Apps Script（gas-temp-list/）。なければ Worker だけで作る
+  const tempListUrl = String(process.env.TEMP_LIST_URL || "").trim();
+  if (tempListUrl) {
+    if (!/^https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]+\/exec$/.test(tempListUrl)) {
+      fail("TEMP_LIST_URL は Apps Script のウェブアプリの URL（https://script.google.com/macros/s/…/exec）にしてください");
+    }
+    secrets.TEMP_LIST_URL = tempListUrl;
+  } else {
+    await cf("DELETE", `/accounts/${acc}/workers/scripts/${WORKER}/secrets/TEMP_LIST_URL`).catch(() => null);
+  }
   for (const [name, text] of Object.entries(secrets)) {
     if (!text) fail(`${name} の値がありません`);
     await cf("PUT", `/accounts/${acc}/workers/scripts/${WORKER}/secrets`, { name, text, type: "secret_text" });

@@ -72,14 +72,39 @@ function locationHint(location) {
   }
 }
 
+/** Apps Script のウェブアプリ（gas-temp-list/）に、一時リストを代わりに作ってもらう。 */
+async function viaAppsScript(url, videoIds, fetchImpl, trace) {
+  const step = { host: "Apps Script", ua: "-" };
+  try {
+    const u = new URL(url);
+    u.searchParams.set("v", videoIds.slice(0, MAX_VIDEOS).join(","));
+    const res = await fetchImpl(u.toString(), { redirect: "follow", headers: { Accept: "application/json" } });
+    step.status = res.status;
+    const body = await res.json().catch(() => null);
+    const got = body?.ok && typeof body.list === "string" && /^TLGG[0-9A-Za-z_-]{10,}$/.test(body.list)
+      ? { v: typeof body.v === "string" ? body.v : videoIds[0], list: body.list } : null;
+    step.ok = !!got;
+    if (!got) step.body = String(body?.error || "応答を読めません").slice(0, 200);
+    trace?.push(step);
+    return got;
+  } catch (e) {
+    step.error = String(e?.message || e).slice(0, 200);
+    trace?.push(step);
+    return null;
+  }
+}
+
 /**
  * watch_videos で一時リスト（TLGG…）を作り、v と list を返す。失敗したら null。
- * 同意画面やロボット確認で失敗することがあるので、User-Agent とホスト（www / m）を変えて試し、リダイレクトでなければ本文も探す。
+ * 同意画面などで失敗することがあるので、User-Agent とホスト（www / m）を変えて試し、リダイレクトでなければ本文も探す。
+ * ロボット確認（www.google.com/sorry）に送られたら、Worker の IP アドレスが止められているので、ほかを試さず
+ * Apps Script（opts.appsScriptUrl があれば）に代わりに作ってもらう。
  * trace（配列）を渡すと、試した結果（状態コード・リダイレクト先のホストとパス・本文の手がかり）を入れる。
  */
-export async function resolveTemporaryList(videoIds, fetchImpl = fetch, trace = null) {
+export async function resolveTemporaryList(videoIds, fetchImpl = fetch, trace = null, opts = {}) {
   const path = watchVideosUrl(videoIds).replace(/^https:\/\/[^/]+/, "");
-  for (const host of WATCH_HOSTS) {
+  let blocked = false;
+  attempts: for (const host of WATCH_HOSTS) {
     for (const [uaName, ua] of USER_AGENTS) {
       const step = { host, ua: uaName };
       try {
@@ -104,18 +129,24 @@ export async function resolveTemporaryList(videoIds, fetchImpl = fetch, trace = 
         step.ok = !!got;
         trace?.push(step);
         if (got) return got;
+        if (/^www\.google\.com\/sorry/.test(step.location || "")) {
+          blocked = true;
+          break attempts;
+        }
       } catch (e) {
         step.error = String(e?.message || e).slice(0, 200);
         trace?.push(step);
       }
     }
   }
+  if (opts.appsScriptUrl) return viaAppsScript(opts.appsScriptUrl, videoIds, fetchImpl, trace);
+  if (blocked) trace?.push({ host: "Apps Script", ua: "-", error: "未設定（TEMP_LIST_URL）。ロボット確認を避けるには README の「一時リスト用の Apps Script」を参照" });
   return null;
 }
 
 /** 試した結果の短い説明（失敗の画面に出す）。 */
 export function traceSummary(trace) {
-  return (trace || []).map((t) => `${t.host}（${t.ua}）: ${t.error ? `接続エラー ${t.error}` : [t.status, t.location && `→ ${t.location}`, t.body].filter(Boolean).join(" ")}`);
+  return (trace || []).map((t) => `${t.host}${t.ua === "-" ? "" : `（${t.ua}）`}: ${t.error ? (t.host === "Apps Script" && !t.status ? t.error : `接続エラー ${t.error}`) : [t.status, t.location && `→ ${t.location}`, t.body].filter(Boolean).join(" ")}`);
 }
 
 const query = (c) => c.req.query() || {};
@@ -124,7 +155,7 @@ const pageOf = (q) => Math.max(0, Number.parseInt(q.p ?? "0", 10) || 0);
 const tempList = (c, ids) => {
   const trace = [];
   c.set("tempTrace", trace);
-  return (c.get("resolveTemporaryList") || resolveTemporaryList)(ids, fetch, trace).catch(() => null);
+  return (c.get("resolveTemporaryList") || resolveTemporaryList)(ids, fetch, trace, { appsScriptUrl: c.get("tempListUrl") }).catch(() => null);
 };
 
 /**
@@ -173,7 +204,7 @@ export async function diagTempListRoute(c) {
   if (!use.length) return json({ error: "管理している曲がありません" }, 400);
   const trace = [];
   const started = Date.now();
-  const got = await resolveTemporaryList(use, fetch, trace).catch((e) => ({ error: String(e) }));
+  const got = await resolveTemporaryList(use, fetch, trace, { appsScriptUrl: c.get("tempListUrl") }).catch((e) => ({ error: String(e) }));
   return json({
     ok: !!got?.list, videos: use.length, ms: Date.now() - started,
     colo: c.req.raw?.cf?.colo ?? null, country: c.req.raw?.cf?.country ?? null,
