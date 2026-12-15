@@ -41,6 +41,7 @@ class FakeYouTube(YouTube):
         return out
 
     hidden = set()           # 自分の再生リストの一覧に出ない（IDで探せば見つかる）再生リスト
+    unreadable = set()       # 一覧には出るのに、中身を読むと 404（playlistNotFound）の再生リスト
     others = {}              # ほかのチャンネルの再生リスト {ID: 名前}
 
     def my_playlists(self):
@@ -92,6 +93,9 @@ class FakeYouTube(YouTube):
 
     def playlist_pages(self, pid):
         from ytpl.api import ApiError
+        if pid in self.unreadable:
+            self._spend("list")
+            raise ApiError(404, "playlistNotFound")
         if pid.startswith("UUMO"):
             cid = "UC" + pid[4:]
             if cid not in self.members_lists:
@@ -1594,3 +1598,17 @@ def test_sync_formats_config_like_check_fix(tmp_path):
     assert fmt.is_formatted(cfg_path) and '      - "x1"' not in cfg_path.read_text(encoding="utf-8")
     run(yt=yt, now=day(1, 11), remote=None, **kw(tmp_path))
     assert fmt.is_formatted(cfg_path)
+
+
+def test_unreadable_playlist_keeps_ledger_and_continues(tmp_path):
+    """一覧には出るのに中身を読めない（404 playlistNotFound）再生リストがあっても同期は止めず、台帳は前回のまま残す。"""
+    from ytpl.store import Ledger
+    yt = setup(tmp_path)
+    run(yt=yt, now=day(1, 10), remote=None, **kw(tmp_path))
+    before = Ledger(tmp_path / "data/playlists").docs["PLmisc"]["items"]
+    assert any(e.get("status") == "present" for e in before.values())
+    yt.unreadable = {"PLmisc"}
+    text = run(yt=yt, now=day(2, 10), remote=None, **kw(tmp_path))
+    assert "「その他の曲」（PLmisc）の中身を読めませんでした（404 playlistNotFound）" in text
+    after = Ledger(tmp_path / "data/playlists").docs["PLmisc"]["items"]
+    assert {k: v.get("status") for k, v in after.items()} == {k: v.get("status") for k, v in before.items()}

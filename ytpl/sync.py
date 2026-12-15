@@ -776,7 +776,17 @@ def run(config_path="config.yaml", data_dir="data", report_dir="reports",
         skip_pid = resolve(fixed["skip"])
         for p in playlists:
             if p["id"] in managed_ids and p["id"] not in ignored:
-                ledger.apply_snapshot(p["id"], p["title"], yt.playlist_items(p["id"]), today)
+                try:
+                    items = yt.playlist_items(p["id"])
+                except ApiError as e:
+                    if e.status not in (403, 404):
+                        raise
+                    # 一覧には出るのに中身を読めない（playlistNotFound など）。空とみなすと全曲が「消えた」ことになるので、
+                    # 台帳は前回のまま残し、ほかの再生リストの同期は続ける
+                    rep.add("警告", f"再生リスト「{p['title']}」（{p['id']}）の中身を読めませんでした（{e.status} {e.reason}）。"
+                                    "台帳は前回のまま残します。YouTube で開けるか、config.yaml の id が正しいかを確かめてください")
+                    continue
+                ledger.apply_snapshot(p["id"], p["title"], items, today)
                 if p["id"] == skip_pid:
                     skip_checked = True   # 記録は、ほかの再生リストを読んだあと（6.）で行う
         # 1c. 管理対象の再生リストの動画の投稿チャンネルは、すべて config.yaml で監視対象か ignore_channels の
