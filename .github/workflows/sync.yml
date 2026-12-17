@@ -30,6 +30,11 @@ jobs:
     if: github.ref == 'refs/heads/main'   # main ブランチ以外では実行しない
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    # Secrets・Variables は Environment「production」のもの（なければリポジトリのもの）を使う。
+    # deployment: false なので、GitHub のデプロイの記録は作らない（保護ルールの承認待ち・待ち時間は効く）
+    environment:
+      name: production
+      deployment: false
     permissions:
       contents: write   # バックアップと config.yaml の更新を push する
       id-token: write   # GitHub の OIDC トークンを受け取り、Apps Script に送る（保存しておく秘密は使わない）

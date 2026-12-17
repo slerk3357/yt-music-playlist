@@ -105,7 +105,14 @@ Google Cloud の OAuth 設定の代わりに、Google Apps Script で「YouTube 
    - このトークンだけでは同期用 API は使えません（GitHub の OIDC トークンも必要）。画面や「追加」「却下」にも使えません。
 
 ### 4. GitHub に登録
-非公開リポジトリの Settings → Secrets and variables → Actions に、次を登録します。
+非公開リポジトリに、次を登録します。登録先は次のどちらかです（両方にあれば Environment のほうが使われます）。
+- **Environment「production」（おすすめ）**：Settings → Environments →「production」（なければ New environment で作る）の Environment secrets・Environment variables。
+  - 「Deployment branches and tags」を **Selected branches and tags** にして `main` だけを許すと、ほかのブランチのワークフローからは Secrets を読めなくなります。
+  - 「Required reviewers」（承認）を付けると、毎日の同期も承認待ちで止まります。付けないでください。
+  - 非公開リポジトリで Environment を使うには、GitHub Pro 以上（学生なら GitHub Student Developer Pack で無料）が必要です。
+- **リポジトリ全体**：Settings → Secrets and variables → Actions。
+
+すべてのワークフロー（playlist-sync・playlist-tools・deploy-worker）は Environment「production」を使います。同期と補助コマンドは GitHub のデプロイの記録を作りません。deploy-worker は、実際にデプロイしたときだけ「production」へのデプロイとして記録し、リポジトリのトップに Worker の URL が出ます。
 
 | 種類 | 名前 | 値 |
 |---|---|---|
