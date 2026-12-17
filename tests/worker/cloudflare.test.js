@@ -19,7 +19,7 @@ function run(cmd, dir, extra = {}) {
       PATH: process.env.PATH, FAKE_CF_STATE: join(dir, "cf.json"), RUNNER_TEMP: dir, GITHUB_ENV: envFile,
       CLOUDFLARE_API_TOKEN: "t", ALLOWED_EMAILS: "me@example.com, you@example.com",
       GITHUB_REPOSITORY: "me/playlists", GITHUB_REPOSITORY_ID: "123",
-      CF_ACCESS_CLIENT_ID: "cid.access", CF_ACCESS_CLIENT_SECRET: "csecret", ...extra,
+      CF_ACCESS_CLIENT_ID: "cid.access", CF_ACCESS_CLIENT_SECRET: "csecret", MIX_WORKER_NAME: "yt-music-playlist-mix", ...extra,
     },
   });
   return { out, state: JSON.parse(readFileSync(join(dir, "cf.json"), "utf8")), env: readFileSync(envFile, "utf8") };
@@ -94,6 +94,20 @@ test("サービストークンが Zero Trust にないときは止める", () =>
   }
 });
 
+
+test("Worker の名前（MIX_WORKER_NAME）：デプロイでは必須、形を確かめる", async (t) => {
+  const { workerName, LOCAL_WORKER_NAME } = await import("../../domain.mjs");
+  assert.equal(workerName({ MIX_WORKER_NAME: " my-mix " }), "my-mix");
+  assert.equal(workerName({}), LOCAL_WORKER_NAME);
+  assert.throws(() => workerName({}, { required: true }), /MIX_WORKER_NAME/);
+  for (const bad of ["My-Mix", "-mix", "mix-", "mix_api", "a".repeat(64)]) {
+    assert.throws(() => workerName({ MIX_WORKER_NAME: bad }), /MIX_WORKER_NAME の形/);
+  }
+  const dir = mkdtempSync(join(tmpdir(), "cf-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  assert.throws(() => run("prepare", dir, { MIX_WORKER_NAME: "" }), (e) => /::error::Variable MIX_WORKER_NAME/.test(e.stdout));
+  assert.throws(() => run("prepare", dir, { MIX_WORKER_NAME: "Bad_Name" }), (e) => /::error::MIX_WORKER_NAME の形/.test(e.stdout));
+});
 
 test("独自ドメイン（MIX_DOMAIN）：公開先・起動確認・同期が使う URL をそろえる", async (t) => {
   const { publicTargets } = await import("../../domain.mjs");

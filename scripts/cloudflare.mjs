@@ -15,7 +15,7 @@
 //   GITHUB_REPOSITORY / GITHUB_REPOSITORY_ID  同期用 API を許すリポジトリ（GitHub Actions が自動で渡す）
 //   GITHUB_ENV / GITHUB_OUTPUT                 次の手順に値を渡す（GitHub Actions が自動で渡す）
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
-import { publicTargets } from "../domain.mjs";
+import { publicTargets, workerName as domainWorkerName } from "../domain.mjs";
 
 const API = "https://api.cloudflare.com/client/v4";
 const WORKER = workerName();
@@ -25,10 +25,12 @@ const OLD_SYNC_APP_NAME = `${WORKER} 同期用API（Worker が GitHub の OIDC �
 
 /** void.config.ts の cloudflare.name（Worker 名）。 */
 function workerName() {
-  const src = readFileSync(new URL("../void.config.ts", import.meta.url), "utf8");
-  const m = /cloudflare:\s*\{[^}]*?name:\s*['"]([^'"]+)['"]/s.exec(src);
-  if (!m) throw new Error("void.config.ts に cloudflare.name がありません");
-  return m[1];
+  try {
+    return domainWorkerName(process.env, { required: true });
+  } catch (e) {
+    console.log(`::error::${e.message}`);
+    process.exit(1);
+  }
 }
 
 function fail(msg) {

@@ -101,7 +101,7 @@ Google Cloud の OAuth 設定の代わりに、Google Apps Script で「YouTube 
    - 作成すると表示されるトークンを控えます（一度しか表示されません）。
 4. **同期用のサービストークン:** Zero Trust → Access controls → Service credentials → Service Tokens で、サービストークンを1つ作ります（名前は例えば `yt-playlist-sync`、期間は **Non-expiring（無期限）** を選べます）。表示される Client ID と Client Secret を控えます（Secret は作ったときにしか表示されません）。
    - 毎日の同期がミックスAPIの決定を読むとき（と、デプロイ後の起動確認）に、Access を通るために使います。
-   - **ポリシーの設定は不要です。** 「deploy-worker」が、このトークン（Client ID で探す）を Access の Service Auth ポリシーに入れ、Worker にも登録します。Access のポリシーは、アカウントに置く「再利用できるポリシー」（`yt-music-playlist-mix: ログイン（…）`・`yt-music-playlist-mix: 同期用のサービストークン`）として作り、アプリに付けます。以前の版がアプリの中に作ったポリシー（ダッシュボードで「レガシー」と表示）は、次のデプロイで置き換えて消します。ログイン方法（ID プロバイダー）は「Cloudflare」だけを受け入れ、インスタント認証（ログイン方法を選ぶ画面を出さずに Cloudflare のログインへ進む）にします。トークンを作り直したら、Secrets を更新して「deploy-worker」を実行してください。
+   - **ポリシーの設定は不要です。** 「deploy-worker」が、このトークン（Client ID で探す）を Access の Service Auth ポリシーに入れ、Worker にも登録します。Access のポリシーは、アカウントに置く「再利用できるポリシー」（`<Worker の名前>: ログイン（…）`・`<Worker の名前>: 同期用のサービストークン`）として作り、アプリに付けます。以前の版がアプリの中に作ったポリシー（ダッシュボードで「レガシー」と表示）は、次のデプロイで置き換えて消します。ログイン方法（ID プロバイダー）は「Cloudflare」だけを受け入れ、インスタント認証（ログイン方法を選ぶ画面を出さずに Cloudflare のログインへ進む）にします。トークンを作り直したら、Secrets を更新して「deploy-worker」を実行してください。
    - このトークンだけでは同期用 API は使えません（GitHub の OIDC トークンも必要）。画面や「追加」「却下」にも使えません。
 
 ### 4. GitHub に登録
@@ -115,6 +115,7 @@ Google Cloud の OAuth 設定の代わりに、Google Apps Script で「YouTube 
 | Secret | `CF_ACCESS_CLIENT_SECRET` | 3-4. のサービストークンの Client Secret |
 | Variable | `ALLOWED_EMAILS` | （任意）さらにメールアドレスで絞るとき。ログインできるのはもともとこの Cloudflare アカウントのメンバーだけなので、ふつうは不要 |
 | Secret | `CLOUDFLARE_ACCOUNT_ID` | （トークンが複数のアカウントを使えるときだけ）アカウント ID |
+| Variable | `MIX_WORKER_NAME` | **（ミックスAPIを使うなら必須）** Worker の名前（英小文字・数字・ハイフン、63文字まで。例 `ytpl-mix`）。ほかのプロジェクトの Worker と重ならない名前にします。変えると別の Worker として新しく作られます（古い Worker と、その Access のアプリケーションは手で削除）。以前の版から使っている Worker をそのまま使うなら `yt-music-playlist-mix` |
 | Variable | `MIX_DOMAIN` | （任意）独自ドメイン（例 `mix.example.com`）。「オリジナルミックスリスト」の「独自ドメインを使うとき」を参照 |
 | Variable | `MIX_WORKERS_DEV` | （任意）`false` にすると workers.dev の URL を閉じる（`MIX_DOMAIN` があるときだけ） |
 
@@ -145,7 +146,7 @@ git config core.hooksPath .githooks   # 以後、config.yaml をコミットす�
 ### 6. 試運転 → 本番
 1. Actions →「playlist-sync」→「Run workflow」（dry_run にチェック）を実行し、サマリーで追加予定を確認
 2. 問題なければ dry_run を外して実行。初回は既存曲の取り込みが多いため、1日約170件ずつ数日かけて追加されます
-3. 同期が終わると「deploy-worker」が自動で動き、ミックスAPIがデプロイされます。サマリーと `deployment.json` に URL（`https://yt-music-playlist-mix.<サブドメイン>.workers.dev`）が出ます
+3. 同期が終わると「deploy-worker」が自動で動き、ミックスAPIがデプロイされます。サマリーと `deployment.json` に URL（`https://<Worker の名前>.<サブドメイン>.workers.dev`）が出ます
 4. スマホでその URL を開き、**Cloudflare アカウント**でログインして、ホーム画面に追加します
 5. 以降は毎日自動で動きます
 
@@ -212,7 +213,7 @@ YouTube Music 用の一時リストを作れないときは、失敗の画面の
 ### セットアップ
 
 「セットアップ」の 3.・4. で済んでいます。デプロイのたびに「deploy-worker」が次を自動で行います（`scripts/cloudflare.mjs`）。
-- `void deploy`：Worker `yt-music-playlist-mix` と D1 データベースを作り（初回）、マイグレーションを適用してデプロイ。作ったものの ID は `void.lock.json` に書かれ、自動で commit されます（**このファイルは消さないでください**。消すと次のデプロイで別のデータベースが作られます）
+- `void deploy`：Worker（名前は Variable `MIX_WORKER_NAME`。ないとデプロイを止めます）と D1 データベースを作り（初回）、マイグレーションを適用してデプロイ。作ったものの ID は `void.lock.json` に書かれ、自動で commit されます（**このファイルは消さないでください**。消すと次のデプロイで別のデータベースが作られます）
 - Access（Worker 全体。`/api/sync/` も含む）：ログイン（この Cloudflare アカウントのメンバー、セッション30日）と、同期用のサービストークン（Service Auth）。ログインしていないリクエストがログイン画面に送られることも、デプロイのたびに確かめます
 - Worker のシークレット：`SYNC_CLIENT_ID`（同期用のサービストークン）、`ALLOWED_REPOSITORY`・`ALLOWED_REPOSITORY_ID`（同期用 API を呼べるリポジトリ。この非公開リポジトリ）、`ACCESS_AUD`・`ACCESS_TEAM_DOMAIN`（Access の JWT の確認用）、（あれば）`ALLOWED_EMAILS`・`TEMP_LIST_URL`（下の「一時リスト用の Apps Script」）
 - デプロイ後の起動確認：同期用のサービストークンで Access を通ります

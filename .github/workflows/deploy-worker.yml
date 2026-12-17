@@ -45,6 +45,9 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write   # 初回デプロイなどで void.lock.json が変わったときだけ commit する
+    env:
+      # Worker の名前（必須。void.config.ts と scripts/cloudflare.mjs が読む。domain.mjs）
+      MIX_WORKER_NAME: ${{ vars.MIX_WORKER_NAME }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -72,6 +75,10 @@ jobs:
           if [ -z "$CLOUDFLARE_API_TOKEN" ]; then
             echo "::notice::Secret CLOUDFLARE_API_TOKEN がないため、デプロイしません（README「オリジナルミックスリスト」のセットアップを参照）"
             echo "ok=false" >> "$GITHUB_OUTPUT"
+          elif [ -z "$MIX_WORKER_NAME" ]; then
+            # Worker の名前は必須（名前を推測して、別の Worker を作ったり既存のものを上書きしたりしないため）
+            echo "::error::Variable MIX_WORKER_NAME（Worker の名前）を登録してください（以前から使っている Worker なら yt-music-playlist-mix）"
+            exit 1
           else
             echo "ok=true" >> "$GITHUB_OUTPUT"
           fi
